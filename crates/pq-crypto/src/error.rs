@@ -1,0 +1,34 @@
+use thiserror::Error;
+
+/// Unified error type for all `pq-crypto` operations.
+#[derive(Debug, Error)]
+pub enum VaultError {
+    #[error("invalid pqvault file format: {0}")]
+    InvalidFormat(String),
+
+    #[error("unsupported format version: {0}")]
+    UnsupportedVersion(u16),
+
+    #[error("unsupported cipher suite: {0}")]
+    UnsupportedSuite(String),
+
+    #[error("authentication failed: wrong password/key or data was tampered with")]
+    AuthenticationFailed,
+
+    #[error("key derivation failed: {0}")]
+    KeyDerivation(String),
+
+    #[error("encryption failed: {0}")]
+    Encryption(String),
+
+    #[error("invalid ASCII armor: {0}")]
+    InvalidArmor(String),
+
+    #[error("unsafe archive entry path rejected: {0}")]
+    UnsafeArchivePath(String),
+
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub type Result<T> = std::result::Result<T, VaultError>;

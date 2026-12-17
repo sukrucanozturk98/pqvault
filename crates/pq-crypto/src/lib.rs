@@ -1,0 +1,195 @@
+//! `pq-crypto` — Core cryptographic vault engine for PQVault.
+//!
+//! v0.2 implements:
+//! - Self-describing, versioned, crypto-agile `.pqv` binary envelopes
+//! - Printable ASCII Armor for cold-wallet seed phrases & secret notes
+//! - Password-based quantum-resistant encryption (`Argon2id` + `AES-256-GCM`)
+//! - Hybrid Post-Quantum public-key encryption (`X25519` + `ML-KEM-768` NIST FIPS 203 + `HKDF-SHA-256` + `AES-256-GCM`)
+//! - In-RAM crypto-agile vault migration (`migrate_bytes` / `migrate_file`)
+//! - Safe recursive directory archiving with path-traversal protection
+//! - Automatic RAM wiping via `zeroize`
+
+pub mod archive;
+pub mod error;
+pub mod format;
+pub mod hybrid;
+pub mod migrate;
+pub mod password;
+pub mod suite;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use zeroize::Zeroizing;
+
+pub use error::{Result, VaultError};
+pub use format::{
+    HybridHeaderParams, InspectReport, PayloadKind, VaultHeader, decode_armor, decode_auto,
+    encode_armor, inspect_bytes,
+};
+pub use hybrid::{
+    HybridPublicKey, HybridSecretKey, decrypt_with_secret_key, encrypt_with_public_key,
+    generate_hybrid_keypair,
+};
+pub use migrate::{MigrateReport, TargetCredential, UnlockCredential, migrate_bytes, migrate_file};
+pub use password::{DecryptedVault, KdfProfile, decrypt_with_password, encrypt_with_password};
+pub use suite::{SuiteId, SuiteStatus};
+
+/// Encrypts a secret UTF-8 string (such as a cold-wallet seed phrase) with a password
+/// and returns printable ASCII Armor text.
+pub fn encrypt_secret_text_armor(
+    secret: &str,
+    password: &[u8],
+    profile: KdfProfile,
+) -> Result<String> {
+    let raw = encrypt_with_password(
+        secret.as_bytes(),
+        "",
+        PayloadKind::SecretText,
+        password,
+        profile,
+    )?;
+    Ok(encode_armor(&raw))
+}
+
+/// Encrypts a secret UTF-8 string to a recipient's hybrid Post-Quantum public key
+/// (`X25519 + ML-KEM-768`) and returns printable ASCII Armor text.
+pub fn encrypt_secret_text_hybrid_armor(
+    secret: &str,
+    recipient_pk: &HybridPublicKey,
+) -> Result<String> {
+    let raw =
+        encrypt_with_public_key(secret.as_bytes(), "", PayloadKind::SecretText, recipient_pk)?;
+    Ok(encode_armor(&raw))
+}
+
+/// Decrypts either ASCII-armored text or raw `.pqv` bytes containing a `SecretText` payload
+/// using a password.
+pub fn decrypt_secret_text(input: &[u8], password: &[u8]) -> Result<Zeroizing<String>> {
+    let raw = decode_auto(input)?;
+    let vault = decrypt_with_password(&raw, password)?;
+    let text = String::from_utf8(vault.data.to_vec())
+        .map_err(|_| VaultError::InvalidFormat("decrypted secret is not valid UTF-8".into()))?;
+    Ok(Zeroizing::new(text))
+}
+
+/// Decrypts either ASCII-armored text or raw `.pqv` bytes containing a `SecretText` payload
+/// using a hybrid Post-Quantum secret key.
+pub fn decrypt_secret_text_hybrid(
+    input: &[u8],
+    secret_key: &HybridSecretKey,
+) -> Result<Zeroizing<String>> {
+    let raw = decode_auto(input)?;
+    let vault = decrypt_with_secret_key(&raw, secret_key)?;
+    let text = String::from_utf8(vault.data.to_vec())
+        .map_err(|_| VaultError::InvalidFormat("decrypted secret is not valid UTF-8".into()))?;
+    Ok(Zeroizing::new(text))
+}
+
+fn read_input_path(input_path: &Path) -> Result<(String, PayloadKind, Zeroizing<Vec<u8>>)> {
+    let name = input_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("vault_item")
+        .to_string();
+
+    if input_path.is_dir() {
+        Ok((
+            name,
+            PayloadKind::Directory,
+            Zeroizing::new(archive::pack_directory(input_path)?),
+        ))
+    } else if input_path.is_file() {
+        Ok((
+            name,
+            PayloadKind::File,
+            Zeroizing::new(fs::read(input_path)?),
+        ))
+    } else {
+        Err(VaultError::InvalidFormat(format!(
+            "path does not exist or is not a file/directory: {}",
+            input_path.display()
+        )))
+    }
+}
+
+fn write_restored_vault(
+    vault: DecryptedVault,
+    output_dir: &Path,
+) -> Result<(PayloadKind, PathBuf)> {
+    let safe_name = Path::new(&vault.metadata.name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .unwrap_or("restored_item");
+
+    fs::create_dir_all(output_dir)?;
+    let restored_path = output_dir.join(safe_name);
+
+    match vault.header.payload_kind {
+        PayloadKind::File | PayloadKind::SecretText => {
+            fs::write(&restored_path, &*vault.data)?;
+        }
+        PayloadKind::Directory => {
+            archive::unpack_directory(&vault.data, &restored_path)?;
+        }
+    }
+
+    Ok((vault.header.payload_kind, restored_path))
+}
+
+/// Encrypts a file or directory using password-based `Argon2id + AES-256-GCM`.
+pub fn encrypt_path_to_file(
+    input_path: &Path,
+    output_path: &Path,
+    password: &[u8],
+    profile: KdfProfile,
+) -> Result<PayloadKind> {
+    let (name, kind, raw_payload) = read_input_path(input_path)?;
+    let envelope = encrypt_with_password(&raw_payload, &name, kind, password, profile)?;
+    fs::write(output_path, envelope)?;
+    Ok(kind)
+}
+
+/// Encrypts a file or directory using hybrid Post-Quantum `X25519 + ML-KEM-768 + AES-256-GCM`.
+pub fn encrypt_path_hybrid_to_file(
+    input_path: &Path,
+    output_path: &Path,
+    recipient_pk: &HybridPublicKey,
+) -> Result<PayloadKind> {
+    let (name, kind, raw_payload) = read_input_path(input_path)?;
+    let envelope = encrypt_with_public_key(&raw_payload, &name, kind, recipient_pk)?;
+    fs::write(output_path, envelope)?;
+    Ok(kind)
+}
+
+/// Decrypts a password-encrypted `.pqv` file into `output_dir`.
+pub fn decrypt_file_to_dir(
+    input_path: &Path,
+    output_dir: &Path,
+    password: &[u8],
+) -> Result<(PayloadKind, PathBuf)> {
+    let raw_input = fs::read(input_path)?;
+    let envelope = decode_auto(&raw_input)?;
+    let vault = decrypt_with_password(&envelope, password)?;
+    write_restored_vault(vault, output_dir)
+}
+
+/// Decrypts a hybrid Post-Quantum `.pqv` file using the recipient's `.pqkey` secret key.
+pub fn decrypt_file_hybrid_to_dir(
+    input_path: &Path,
+    output_dir: &Path,
+    secret_key: &HybridSecretKey,
+) -> Result<(PayloadKind, PathBuf)> {
+    let raw_input = fs::read(input_path)?;
+    let envelope = decode_auto(&raw_input)?;
+    let vault = decrypt_with_secret_key(&envelope, secret_key)?;
+    write_restored_vault(vault, output_dir)
+}
+
+/// Inspects a `.pqv` or ASCII-armored file on disk without requiring a password or key.
+pub fn inspect_file(path: &Path) -> Result<InspectReport> {
+    let raw = fs::read(path)?;
+    let envelope = decode_auto(&raw)?;
+    inspect_bytes(&envelope)
+}

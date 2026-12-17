@@ -1,0 +1,16 @@
+[package]
+name = "pq-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PQVault CLI and offline assistant for files, folders, and cold-wallet secrets"
+
+[[bin]]
+name = "pqvault"
+path = "src/main.rs"
+
+[dependencies]
+pq-crypto = { path = "../pq-crypto" }
+clap.workspace = true
+rpassword.workspace = true
+zeroize.workspace = true
