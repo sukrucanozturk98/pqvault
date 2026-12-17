@@ -2,11 +2,12 @@
 resolver = "2"
 members = [
     "crates/pq-crypto",
+    "crates/pq-guard",
     "crates/pq-cli",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/sukrucanozturk98/pqvault"

@@ -12,6 +12,7 @@ use pq_crypto::{
     encrypt_secret_text_armor, encrypt_secret_text_hybrid_armor, generate_hybrid_keypair,
     inspect_file, migrate_file,
 };
+use pq_guard::{EmailScanReport, PreflightReport, run_preflight_check, scan_eml_file};
 use zeroize::Zeroizing;
 
 #[derive(Parser)]
@@ -110,8 +111,30 @@ enum Commands {
         input: PathBuf,
     },
 
+    /// Offline host defense checks and `.eml` phishing email analyzer (`pq-guard`)
+    Guard {
+        #[command(subcommand)]
+        action: GuardCommands,
+    },
+
     /// Start the 100% offline Turkish/English interactive assistant
     Chat,
+}
+
+#[derive(Subcommand)]
+enum GuardCommands {
+    /// Run a pre-flight host security check (key permissions, injection env vars, watched processes)
+    Check {
+        /// Optional `.pqkey` file to audit for strict `0600` permissions
+        #[arg(short, long)]
+        key: Option<PathBuf>,
+    },
+
+    /// Analyze a raw `.eml` email file offline for spoofing, SPF/DKIM/DMARC fails, and dangerous attachments
+    ScanEmail {
+        /// Path to the `.eml` file to inspect
+        input: PathBuf,
+    },
 }
 
 pub fn prompt_password(prompt: &str) -> io::Result<Zeroizing<String>> {
@@ -158,6 +181,47 @@ pub fn print_inspect_report(path: &Path, report: &InspectReport) {
     println!("  Total Size     : {} bytes", report.total_bytes);
     println!("  Ciphertext Size: {} bytes", report.ciphertext_bytes);
     println!("  Envelope SHA256: {}", report.envelope_sha256);
+}
+
+pub fn print_preflight_report(report: &PreflightReport) {
+    println!("=== PQGuard Pre-Flight Host Check ===");
+    println!("  Overall Risk      : {}", report.risk_level);
+    println!("  Processes Scanned : {}", report.checked_processes);
+    if report.findings.is_empty() {
+        println!("  Result            : No obvious local interception risks detected.");
+    } else {
+        println!("  Findings ({}):", report.findings.len());
+        for f in &report.findings {
+            println!("    - [{}] {} ({})", f.severity, f.title, f.code);
+            println!("      {}", f.detail);
+        }
+    }
+}
+
+pub fn print_email_report(path: &Path, report: &EmailScanReport) {
+    println!("=== PQGuard Offline Email Scan: {} ===", path.display());
+    if let Some(from) = &report.from {
+        println!("  From       : {from}");
+    }
+    if let Some(reply_to) = &report.reply_to {
+        println!("  Reply-To   : {reply_to}");
+    }
+    if let Some(subject) = &report.subject {
+        println!("  Subject    : {subject}");
+    }
+    println!(
+        "  Risk Score : {}/100 ({})",
+        report.risk_score, report.risk_level
+    );
+    if report.findings.is_empty() {
+        println!("  Result     : No spoofing or phishing indicators detected.");
+    } else {
+        println!("  Findings ({}):", report.findings.len());
+        for f in &report.findings {
+            println!("    - [{}] {} ({})", f.severity, f.title, f.code);
+            println!("      {}", f.detail);
+        }
+    }
 }
 
 fn main() {
@@ -361,6 +425,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let report = inspect_file(&input)?;
             print_inspect_report(&input, &report);
         }
+
+        Commands::Guard { action } => match action {
+            GuardCommands::Check { key } => {
+                let report = run_preflight_check(key.as_deref());
+                print_preflight_report(&report);
+            }
+            GuardCommands::ScanEmail { input } => {
+                let report = scan_eml_file(&input)?;
+                print_email_report(&input, &report);
+            }
+        },
 
         Commands::Chat => {
             chat::run_chat()?;

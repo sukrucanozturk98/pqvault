@@ -534,17 +534,18 @@ dependencies = [
 
 [[package]]
 name = "pq-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "pq-crypto",
+ "pq-guard",
  "rpassword",
  "zeroize",
 ]
 
 [[package]]
 name = "pq-crypto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -562,6 +563,14 @@ dependencies = [
  "thiserror",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "pq-guard"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

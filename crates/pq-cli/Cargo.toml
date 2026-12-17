@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 pq-crypto = { path = "../pq-crypto" }
+pq-guard = { path = "../pq-guard" }
 clap.workspace = true
 rpassword.workspace = true
 zeroize.workspace = true

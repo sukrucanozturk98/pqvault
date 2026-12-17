@@ -7,9 +7,13 @@ use pq_crypto::{
     encrypt_path_hybrid_to_file, encrypt_path_to_file, encrypt_secret_text_armor,
     generate_hybrid_keypair, inspect_file, migrate_file,
 };
+use pq_guard::{run_preflight_check, scan_eml_file};
 use zeroize::Zeroizing;
 
-use crate::{print_inspect_report, prompt_new_password, prompt_password};
+use crate::{
+    print_email_report, print_inspect_report, print_preflight_report, prompt_new_password,
+    prompt_password,
+};
 
 /// Deterministic, 100% offline Turkish + English command assistant.
 ///
@@ -17,7 +21,7 @@ use crate::{print_inspect_report, prompt_new_password, prompt_password};
 /// parses natural intent locally and invokes the audited `pq-crypto` engine.
 pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
     println!("================================================================");
-    println!("  PQVault Yerel Asistan v0.2 (100% Cevrimdisi / Hybrid PQC)");
+    println!("  PQVault Yerel Asistan v0.3 (Hybrid PQC + PQGuard Savunma)");
     println!("================================================================");
     println!("Ne yapmak istersin? Dogal dilde yazabilirsin (TR / EN):");
     println!("  - \"anahtar uret\" / \"keygen\"  (X25519 + ML-KEM-768 anahtar cifti)");
@@ -25,6 +29,8 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
     println!("  - \"coz ./dosya.pdf.pqv\" / \"decrypt ./dosya.pdf.pqv\"");
     println!("  - \"yukselt ./dosya.pdf.pqv\" / \"migrate ./dosya.pdf.pqv\"");
     println!("  - \"soguk cuzdan sifrele\" / \"soguk cuzdan coz\"");
+    println!("  - \"sistem kontrol\" / \"guard check\" (ortam guvenlik taramasi)");
+    println!("  - \"mail tara ./supheli.eml\" / \"scan-email ./supheli.eml\"");
     println!("  - \"incele ./dosya.pdf.pqv\" / \"inspect ./dosya.pdf.pqv\"");
     println!("  - \"yardim\" / \"cikis\"");
     println!();
@@ -62,6 +68,29 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             println!("  soguk cuzdan sifrele / coz  -> Seed phrase icin zirhli metin");
             println!("  incele <dosya.pqv>          -> Algoritma ve guvenlik durumunu gosterir");
             println!("  cikis");
+            continue;
+        }
+
+        // 0. Guard pre-flight host check & offline EML phishing scan
+        if lower.contains("sistem")
+            || lower.contains("ortam")
+            || lower.contains("guard")
+            || lower.contains("preflight")
+        {
+            let report = run_preflight_check(None);
+            print_preflight_report(&report);
+            continue;
+        }
+
+        if lower.contains("mail") || lower.contains("eml") || lower.contains("phishing") {
+            let path_str = extract_path_arg(input)
+                .filter(|s| !s.eq_ignore_ascii_case("tara"))
+                .unwrap_or_else(|| prompt_line("Taranacak .eml e-posta dosya yolu: "));
+            let path = PathBuf::from(strip_quotes(&path_str));
+            match scan_eml_file(&path) {
+                Ok(report) => print_email_report(&path, &report),
+                Err(e) => eprintln!("[Hata] {e}"),
+            }
             continue;
         }
 

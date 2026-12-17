@@ -9,11 +9,12 @@ PQVault is designed to protect sensitive data against long-term **"Harvest Now, 
 
 ---
 
-## Features (v0.2)
+## Features (v0.3)
 
 - **Hybrid Post-Quantum Public-Key Encryption:** `X25519` + `ML-KEM-768` *(NIST FIPS 203)* + `HKDF-SHA-256` + `AES-256-GCM` with short out-of-band key fingerprints (`XXXX-XXXX-XXXX`).
 - **Quantum-Resistant Password Suite:** `Argon2id` (64 MiB Standard / 256 MiB Paranoid) + `AES-256-GCM`.
 - **Crypto-Agile In-RAM Migration (`migrate`):** Upgrade existing vaults between suites or keys purely in RAM — plaintext never touches disk.
+- **Offline Defense Layer (`pq-guard`):** Pre-flight host check (`.pqkey` permissions, runtime injection env vars, active screen/remote tools) and offline `.eml` phishing/spoofing analyzer.
 - **Encrypt Anything:** Single files (photos, PDFs, backups), entire project directories (recursively archived with path-traversal protection), and cold-wallet seed phrases.
 - **Zero Metadata Leakage:** Original filenames and directory names are encrypted *inside* the ciphertext, never stored in plaintext headers.
 - **Cold-Wallet ASCII Armor:** Printable `-----BEGIN PQVAULT ENCRYPTED DATA-----` output and diskless decryption with automatic RAM wiping (`zeroize`).
@@ -43,6 +44,10 @@ cargo run -- decrypt ./secret.pdf.pqv --identity alice.pqkey -o ./restored
 # Crypto-agile upgrade: migrate a password vault -> Hybrid PQC purely in RAM
 cargo run -- migrate ./old.pqv -o ./upgraded.pqv --to-recipient alice.pqpub
 
+# Pre-flight host security check & offline phishing `.eml` scan
+cargo run -- guard check --key alice.pqkey
+cargo run -- guard scan-email ./suspicious.eml
+
 # Launch the 100% offline TR/EN assistant
 cargo run -- chat
 ```
@@ -54,7 +59,8 @@ cargo run -- chat
 ```text
 pqvault/
 ├── crates/
-│   ├── pq-crypto/    # Core library: .pqv format, Argon2id + AES-256-GCM, safe tar.gz archiver
+│   ├── pq-crypto/    # Core library: .pqv format, X25519 + ML-KEM-768, Argon2id + AES-256-GCM, migrate
+│   ├── pq-guard/     # Offline host pre-flight checker & .eml phishing/spoofing analyzer
 │   └── pq-cli/       # CLI commands + offline TR/EN chat assistant
 └── docs/
     ├── SPEC.md       # Open .pqv v1 binary & ASCII Armor specification
@@ -66,9 +72,9 @@ pqvault/
 ## Roadmap
 
 - **v0.1 (Done):** Cargo Workspace, `.pqv` crypto-agile envelope, `Argon2id + AES-256-GCM`, file/folder/cold-wallet armor, `inspect`, offline `chat`.
-- **v0.2 (Current):** Hybrid Post-Quantum public-key suite (`X25519 + ML-KEM-768`, NIST FIPS 203), key fingerprints (`XXXX-XXXX-XXXX`), and one-command in-RAM `migrate`.
-- **v0.3:** `pq-guard` — pre-flight environment checks, offline `.eml` phishing analyzer, and `Ed25519 + ML-DSA-65` hybrid digital signatures.
-- **v0.4:** Drag-and-drop desktop app (Tauri) powered by the exact same Rust core.
+- **v0.2 (Done):** Hybrid Post-Quantum public-key suite (`X25519 + ML-KEM-768`, NIST FIPS 203), key fingerprints (`XXXX-XXXX-XXXX`), and one-command in-RAM `migrate`.
+- **v0.3 (Current):** `pq-guard` — offline pre-flight host & key hygiene check + `.eml` phishing/spoofing analyzer.
+- **v0.4:** Drag-and-drop + chat desktop app (Tauri) powered by the exact same Rust core.
 
 ---
 
