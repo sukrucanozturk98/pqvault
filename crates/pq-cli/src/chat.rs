@@ -331,7 +331,7 @@ fn handle_chat_secret_decrypt() -> Result<(), Box<dyn std::error::Error>> {
     let pass = prompt_password("Parola: ")?;
     let decrypted = decrypt_secret_text(armor_buf.as_bytes(), pass.as_bytes())?;
     println!("\n[Cozulen Gizli Metin] (diske yazilmadi, cikista RAM'den silinecek):");
-    println!("{}", &*decrypted);
+    println!("{}", *decrypted);
     println!();
     Ok(())
 }

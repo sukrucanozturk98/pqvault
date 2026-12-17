@@ -287,7 +287,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let pass = prompt_password("Parola (Password): ")?;
                 decrypt_secret_text(&raw, pass.as_bytes())?
             };
-            println!("\n{}", &*secret);
+            println!("\n{}", *secret);
         }
 
         Commands::Migrate {
