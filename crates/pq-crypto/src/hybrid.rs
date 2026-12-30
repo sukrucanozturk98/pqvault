@@ -110,10 +110,14 @@ impl HybridPublicKey {
             )));
         }
         // Two 12-bit coefficients are packed into every three bytes.
-        let in_range = ml_bytes[..MLKEM_EK_COEFFS_LEN].chunks_exact(3).all(|c| {
-            let (b0, b1, b2) = (u16::from(c[0]), u16::from(c[1]), u16::from(c[2]));
-            (b0 | (b1 & 0x0F) << 8) < MLKEM_Q && (b1 >> 4 | b2 << 4) < MLKEM_Q
-        });
+        let in_range = ml_bytes[..MLKEM_EK_COEFFS_LEN]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|c| {
+                let (b0, b1, b2) = (u16::from(c[0]), u16::from(c[1]), u16::from(c[2]));
+                (b0 | (b1 & 0x0F) << 8) < MLKEM_Q && (b1 >> 4 | b2 << 4) < MLKEM_Q
+            });
         if !in_range {
             return Err(VaultError::InvalidKey(
                 "ML-KEM-768 public key has out-of-range coefficients".into(),
