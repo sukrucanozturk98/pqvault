@@ -951,6 +951,9 @@ fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
         || lower.contains("guard")
         || lower.contains("host")
         || lower.contains("tara")
+        || ((lower.contains("computer") || lower.contains("scan"))
+            && !wants_encrypt
+            && !wants_decrypt)
     {
         return AssistantPlanResp {
             action: "guard_host".into(),
@@ -996,7 +999,14 @@ fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
     }
 
     // 6. Key generation
-    if (lower.contains("anahtar") || lower.contains("keygen") || lower.contains("keypair"))
+    let wants_new_key = lower.contains("key")
+        && ["generate", "create", "make", "new"]
+            .iter()
+            .any(|verb| lower.contains(verb));
+    if (lower.contains("anahtar")
+        || lower.contains("keygen")
+        || lower.contains("keypair")
+        || wants_new_key)
         && !wants_encrypt
         && !wants_decrypt
     {
@@ -1125,6 +1135,31 @@ mod tests {
         .unwrap();
         let eml: serde_json::Value = serde_json::from_str(&eml_str).unwrap();
         assert!(eml["risk_score"].as_u64().unwrap() >= 70);
+    }
+
+    #[test]
+    fn test_english_requests_reach_the_right_card() {
+        for (message, action) in [
+            // Sent by the four cards on the start screen.
+            ("I want to encrypt a file", "encrypt_choose"),
+            ("I want to decrypt my .pqv file", "decrypt"),
+            ("I want to protect my cold wallet", "cold_wallet_encrypt"),
+            ("Scan my computer", "guard_host"),
+            ("scan email", "guard_email"),
+            ("generate key", "keygen"),
+            ("create a new key pair", "keygen"),
+            ("encrypt a file on my computer", "encrypt_choose"),
+            ("encrypt with a new key", "encrypt_choose"),
+            ("decrypt a file on my computer", "decrypt"),
+            ("hello", "help"),
+        ] {
+            let body = serde_json::json!({
+                "message": message, "attached_filename": null, "has_session_key": false, "lang": "en"
+            });
+            let resp = dispatch_api("/api/assistant/plan", body.to_string().as_bytes(), false);
+            let plan: serde_json::Value = serde_json::from_str(&resp.unwrap()).unwrap();
+            assert_eq!(plan["action"], action, "{message}");
+        }
     }
 
     #[test]

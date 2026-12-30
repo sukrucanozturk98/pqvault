@@ -352,7 +352,7 @@
 
     <div class="topbar-right">
       <span class="pill pill-forest"><span class="dot"></span><span data-i18n="offline_pill">100% Çevrimdışı · 127.0.0.1</span></span>
-      <span class="pill" id="ai-engine-pill">AI: Yerel Motor</span>
+      <span class="pill" id="ai-engine-pill" data-i18n="ai_local">AI: Yerel Motor</span>
       <span class="pill hidden" id="session-key-pill"></span>
       <div class="lang-inline">
         <button type="button" id="btn-tr" class="active">TR</button>
@@ -372,22 +372,22 @@
 
         <div class="starter-grid">
           <button type="button" class="starter-card" id="start-encrypt">
-            <span class="starter-num">01 · ŞİFRELE</span>
+            <span class="starter-num" data-i18n="st1_n">01 · ŞİFRELE</span>
             <strong data-i18n="st1_t">Dosya Şifrele</strong>
             <span data-i18n="st1_s">Fotoğraf, PDF veya belgeyi tek kartta kilitle</span>
           </button>
           <button type="button" class="starter-card" id="start-decrypt">
-            <span class="starter-num">02 · AÇ &amp; YÜKSELT</span>
+            <span class="starter-num" data-i18n="st2_n">02 · AÇ &amp; YÜKSELT</span>
             <strong data-i18n="st2_t">Şifreli Dosya (.pqv) Aç veya Yükselt</strong>
             <span data-i18n="st2_s">Kilitli dosyanı çöz ya da Hibrit PQC'ye taşı</span>
           </button>
           <button type="button" class="starter-card" id="start-wallet">
-            <span class="starter-num">03 · SOĞUK CÜZDAN</span>
+            <span class="starter-num" data-i18n="st3_n">03 · SOĞUK CÜZDAN</span>
             <strong data-i18n="st3_t">Seed Phrase / Gizli Metin</strong>
             <span data-i18n="st3_s">Diske hiç yazmadan zırhlı metin üret veya çöz</span>
           </button>
           <button type="button" class="starter-card" id="start-guard">
-            <span class="starter-num">04 · PQGUARD</span>
+            <span class="starter-num" data-i18n="st4_n">04 · PQGUARD</span>
             <strong data-i18n="st4_t">Bilgisayarımı / Maili Tara</strong>
             <span data-i18n="st4_s">Sistem ön-kontrolü ve sahte e-posta analizi</span>
           </button>
@@ -421,13 +421,18 @@ const SESSION_TOKEN = "__PQV_SESSION_TOKEN__";
 const I18N = {
   tr: {
     offline_pill: "100% Çevrimdışı · 127.0.0.1",
+    ai_local: "AI: Yerel Motor",
     btn_new_chat: "Temizle",
     hero_kicker: "ADIM ADIM KONUŞARAK KASA & SAVUNMA",
     hero_title: "Merhaba! Bugün ne yapmak istersin?",
     hero_sub: "Önce aşağıdan bir işlem seç veya ne yapmak istediğini yaz — sana sadece o işlem için gereken tek bir temiz kart açacağım.",
+    st1_n: "01 · ŞİFRELE",
     st1_t: "Dosya Şifrele", st1_s: "Fotoğraf, PDF veya belgeyi tek kartta kilitle",
+    st2_n: "02 · AÇ & YÜKSELT",
     st2_t: "Şifreli Dosya (.pqv) Aç veya Yükselt", st2_s: "Kilitli dosyanı çöz ya da Hibrit PQC'ye taşı",
+    st3_n: "03 · SOĞUK CÜZDAN",
     st3_t: "Seed Phrase / Gizli Metin", st3_s: "Diske hiç yazmadan zırhlı metin üret veya çöz",
+    st4_n: "04 · PQGUARD",
     st4_t: "Bilgisayarımı / Maili Tara", st4_s: "Sistem ön-kontrolü ve sahte e-posta analizi",
     btn_send: "GÖNDER",
     hint_left: "Önce ne yapmak istediğini söyle — dosya ve şifre alanı sohbetin içinde tek seferde açılır.",
@@ -436,13 +441,18 @@ const I18N = {
   },
   en: {
     offline_pill: "100% Offline · 127.0.0.1",
+    ai_local: "AI: Built-in",
     btn_new_chat: "Clear",
     hero_kicker: "GUIDED CONVERSATIONAL VAULT & DEFENSE",
     hero_title: "Hi! What would you like to do today?",
     hero_sub: "Pick an option below or tell me in plain language — I'll open one clean step card with the exact file & key fields you need.",
+    st1_n: "01 · ENCRYPT",
     st1_t: "Encrypt a File", st1_s: "Lock any photo, PDF, or document in one card",
+    st2_n: "02 · OPEN & UPGRADE",
     st2_t: "Unlock or Upgrade a .pqv File", st2_s: "Decrypt your file or migrate it to Hybrid PQC",
+    st3_n: "03 · COLD WALLET",
     st3_t: "Cold Wallet / Secret Text", st3_s: "Generate or unlock printable ASCII Armor in RAM",
+    st4_n: "04 · PQGUARD",
     st4_t: "Scan My Computer / Email", st4_s: "Pre-flight host audit and offline phishing scan",
     btn_send: "SEND",
     hint_left: "Tell me what you want first — the exact file drop & password card opens once inside chat.",
@@ -452,6 +462,7 @@ const I18N = {
 };
 
 let lang = "tr";
+const t = (tr, en) => (lang === "tr" ? tr : en);
 let sessionKeypair = null;
 let activeJobs = 0;
 
@@ -607,8 +618,7 @@ apiPost("/api/assistant/status", {}).then(st => {
   if (st.ollama_available && st.ollama_model) {
     pill.textContent = `AI: Ollama (${st.ollama_model})`;
     pill.classList.add("pill-forest");
-  } else {
-    pill.textContent = "AI: Yerel Motor";
+    pill.removeAttribute("data-i18n");
   }
 }).catch(() => {});
 
@@ -793,10 +803,10 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
           );
           const meta = document.createElement("div");
           meta.className = "meta-line ok";
-          meta.textContent = `Dosya: ${resp.output_filename} (${resp.total_bytes} bytes)\nSuite: ${resp.suite} · Parmak İzi: ${kp.fingerprint}\nSHA-256: ${resp.sha256}`;
+          meta.textContent = `${t("Dosya", "File")}: ${resp.output_filename} (${resp.total_bytes} bytes)\nSuite: ${resp.suite} · ${t("Parmak İzi", "Fingerprint")}: ${kp.fingerprint}\nSHA-256: ${resp.sha256}`;
           const row = document.createElement("div"); row.className = "action-row";
           const b1 = document.createElement("button"); b1.className = "btn btn-ink";
-          b1.textContent = `⬇ ${resp.output_filename} İndir`;
+          b1.textContent = t(`⬇ ${resp.output_filename} İndir`, `⬇ Download ${resp.output_filename}`);
           b1.onclick = () => downloadSealedFile(kp, resp.output_b64, resp.output_filename);
           const b2 = document.createElement("button"); b2.className = "btn btn-vermilion";
           b2.textContent = lang === "tr" ? "⬇ gizli_anahtarim.pqkey (SAKLA)" : "⬇ secret_key.pqkey (KEEP SAFE)";
@@ -825,17 +835,17 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
           );
           const meta = document.createElement("div");
           meta.className = "meta-line ok";
-          meta.textContent = `Dosya: ${resp.output_filename} (${resp.total_bytes} bytes)\nSuite: ${resp.suite}\nSHA-256: ${resp.sha256}`;
+          meta.textContent = `${t("Dosya", "File")}: ${resp.output_filename} (${resp.total_bytes} bytes)\nSuite: ${resp.suite}\nSHA-256: ${resp.sha256}`;
           const row = document.createElement("div"); row.className = "action-row";
           const b1 = document.createElement("button"); b1.className = "btn btn-ink";
-          b1.textContent = `⬇ ${resp.output_filename} İndir`;
+          b1.textContent = t(`⬇ ${resp.output_filename} İndir`, `⬇ Download ${resp.output_filename}`);
           b1.onclick = () => downloadBytes(base64ToBytes(resp.output_b64), resp.output_filename);
           row.appendChild(b1);
           okB.append(meta, row);
         }
         scrollBottom();
       } catch (err) {
-        addBotTurn("Hata: " + err.message, "vermilion");
+        addBotTurn(t("Hata: ", "Error: ") + err.message, "vermilion");
       }
     });
   };
@@ -888,7 +898,7 @@ function openGuidedDecryptCard(engineTag = "") {
       <span class="step-label">2 · ${lang === "tr" ? "HİBRİT PQC GİZLİ ANAHTAR (.PQKEY)" : "HYBRID PQC SECRET KEY (.PQKEY)"}</span>
       <input type="file" class="k-in hidden" accept=".pqkey,.json" />
       <div class="inline-drop k-drop" style="padding:12px">
-        <strong class="k-title">${sessionKeypair ? `✓ Oturumdaki anahtar hazır (${sessionKeypair.fingerprint})` : (lang === "tr" ? ".pqkey gizli anahtar dosyanı seç veya bırak" : "Drop or pick your .pqkey secret key")}</strong>
+        <strong class="k-title">${sessionKeypair ? `✓ ${t("Oturumdaki anahtar hazır", "Session key ready")} (${sessionKeypair.fingerprint})` : (lang === "tr" ? ".pqkey gizli anahtar dosyanı seç veya bırak" : "Drop or pick your .pqkey secret key")}</strong>
         <span class="k-sub">${sessionKeypair ? (lang === "tr" ? "Farklı bir .pqkey kullanmak için tıkla" : "Click to pick a different .pqkey") : ".pqkey"}</span>
       </div>
     </div>
@@ -937,14 +947,14 @@ function openGuidedDecryptCard(engineTag = "") {
         );
         const dl = document.createElement("button");
         dl.className = "btn btn-ink";
-        dl.textContent = `⬇ ${resp.filename} İndir (${resp.size_bytes} bytes)`;
+        dl.textContent = t(`⬇ ${resp.filename} İndir (${resp.size_bytes} bytes)`, `⬇ Download ${resp.filename} (${resp.size_bytes} bytes)`);
         dl.onclick = () => downloadBytes(base64ToBytes(resp.data_b64), resp.filename);
         const row = document.createElement("div"); row.className = "action-row";
         row.appendChild(dl);
         okB.appendChild(row);
         scrollBottom();
       } catch (err) {
-        addBotTurn("Açılamadı: " + err.message, "vermilion");
+        addBotTurn(t("Açılamadı: ", "Could not open: ") + err.message, "vermilion");
       }
     });
   };
@@ -963,9 +973,9 @@ function openGuidedDecryptCard(engineTag = "") {
       fSub.textContent = `${info.suite} · ${info.status}`;
 
       inspectBox.textContent =
-        `Algoritma: ${info.suite} (${info.status})` +
-        (info.recipient_fingerprint ? `\nAlıcı Anahtar Parmak İzi: ${info.recipient_fingerprint}` : "") +
-        `\nBoyut: ${info.total_bytes} bytes · SHA-256: ${info.sha256.slice(0, 24)}...`;
+        `${t("Algoritma", "Algorithm")}: ${info.suite} (${info.status})` +
+        (info.recipient_fingerprint ? `\n${t("Alıcı Anahtar Parmak İzi", "Recipient Key Fingerprint")}: ${info.recipient_fingerprint}` : "") +
+        `\n${t("Boyut", "Size")}: ${info.total_bytes} bytes · SHA-256: ${info.sha256.slice(0, 24)}...`;
       inspectBox.className = "meta-line ok";
 
       const isHybrid = info.suite === "x25519-mlkem768-aes256gcm";
@@ -1011,22 +1021,22 @@ function openGuidedDecryptCard(engineTag = "") {
               );
               const row = document.createElement("div"); row.className = "action-row";
               const b1 = document.createElement("button"); b1.className = "btn btn-ink";
-              b1.textContent = `⬇ ${chosenName}.upgraded.pqv İndir`;
+              b1.textContent = t(`⬇ ${chosenName}.upgraded.pqv İndir`, `⬇ Download ${chosenName}.upgraded.pqv`);
               b1.onclick = () => downloadSealedFile(kp, m.output_b64, `${chosenName}.upgraded.pqv`);
               const b2 = document.createElement("button"); b2.className = "btn btn-vermilion";
-              b2.textContent = "⬇ gizli_anahtarim.pqkey (SAKLA)";
+              b2.textContent = t("⬇ gizli_anahtarim.pqkey (SAKLA)", "⬇ secret_key.pqkey (KEEP SAFE)");
               b2.onclick = () => downloadSecretKey(kp);
               row.append(b1, b2);
               okB.appendChild(row);
               scrollBottom();
-            } catch (err) { addBotTurn("Yükseltme hatası: " + err.message, "vermilion"); }
+            } catch (err) { addBotTurn(t("Yükseltme hatası: ", "Upgrade failed: ") + err.message, "vermilion"); }
           });
         };
         actWrap.appendChild(btnMig);
       }
       scrollBottom();
     } catch (err) {
-      inspectBox.textContent = "Geçersiz .pqv dosyası: " + err.message;
+      inspectBox.textContent = t("Geçersiz .pqv dosyası: ", "Not a valid .pqv file: ") + err.message;
       inspectBox.className = "meta-line err";
     } finally {
       setProgress(false);
@@ -1128,13 +1138,13 @@ function openGuidedWalletCard(initialMode = "encrypt", prefillArmor = "", engine
         const ta = document.createElement("textarea"); ta.className = "inline-ta"; ta.readOnly = true; ta.value = resp.armor;
         const row = document.createElement("div"); row.className = "action-row";
         const cpy = document.createElement("button"); cpy.className = "btn btn-forest btn-sm"; cpy.textContent = lang === "tr" ? "Kopyala" : "Copy";
-        cpy.onclick = () => { navigator.clipboard.writeText(resp.armor); toast("Kopyalandı!"); };
+        cpy.onclick = () => { navigator.clipboard.writeText(resp.armor); toast(t("Kopyalandı!", "Copied!")); };
         const dl = document.createElement("button"); dl.className = "btn btn-sm"; dl.textContent = "⬇ cold_wallet.pqv.txt";
         dl.onclick = () => downloadBytes(new TextEncoder().encode(resp.armor), "cold_wallet.pqv.txt", "text/plain");
         row.append(cpy, dl);
         okB.append(ta, row);
         scrollBottom();
-      } catch (err) { addBotTurn("Hata: " + err.message, "vermilion"); }
+      } catch (err) { addBotTurn(t("Hata: ", "Error: ") + err.message, "vermilion"); }
     });
   };
 
@@ -1149,10 +1159,10 @@ function openGuidedWalletCard(initialMode = "encrypt", prefillArmor = "", engine
         grp.innerHTML = `<input type="password" readonly value="${escapeHtml(resp.secret)}" /><button type="button" class="inline-btn rev">${lang === "tr" ? "Göster / Gizle" : "Show / Hide"}</button><button type="button" class="inline-btn cpy">${lang === "tr" ? "Kopyala" : "Copy"}</button>`;
         const si = grp.querySelector("input");
         grp.querySelector(".rev").onclick = () => { si.type = si.type === "password" ? "text" : "password"; };
-        grp.querySelector(".cpy").onclick = () => { navigator.clipboard.writeText(resp.secret); toast("Kopyalandı!"); };
+        grp.querySelector(".cpy").onclick = () => { navigator.clipboard.writeText(resp.secret); toast(t("Kopyalandı!", "Copied!")); };
         okB.appendChild(grp);
         scrollBottom();
-      } catch (err) { addBotTurn("Açılamadı: " + err.message, "vermilion"); }
+      } catch (err) { addBotTurn(t("Açılamadı: ", "Could not open: ") + err.message, "vermilion"); }
     });
   };
 
@@ -1164,13 +1174,21 @@ function openGuidedWalletCard(initialMode = "encrypt", prefillArmor = "", engine
 // =========================================================================
 // 4. PQGUARD HOST CHECK & OFFLINE PHISHING SCANNER
 // =========================================================================
-const SAMPLE_PHISH_EML =
+const SAMPLE_PHISH_EML_TR =
   'From: "Banka Guvenlik" <guvenlik@bankam.com>\r\n' +
   'Reply-To: hacker@sahte-site.xyz\r\n' +
   'Subject: ACIL: Hesabiniz askiya alindi\r\n' +
   'Authentication-Results: mx.mail; spf=fail; dkim=fail; dmarc=fail\r\n' +
   'Content-Disposition: attachment; filename="fatura_2026.pdf.exe"\r\n\r\n' +
   'Lutfen 12-word seed phrase bilginizi http://185.203.112.10/dogrula adresine girin.\r\n';
+const SAMPLE_PHISH_EML_EN =
+  'From: "Bank Security" <security@mybank.com>\r\n' +
+  'Reply-To: hacker@fake-site.xyz\r\n' +
+  'Subject: URGENT: Your account has been suspended\r\n' +
+  'Authentication-Results: mx.mail; spf=fail; dkim=fail; dmarc=fail\r\n' +
+  'Content-Disposition: attachment; filename="invoice_2026.pdf.exe"\r\n\r\n' +
+  'Please enter your 12-word seed phrase at http://185.203.112.10/verify now.\r\n';
+const samplePhishEml = () => t(SAMPLE_PHISH_EML_TR, SAMPLE_PHISH_EML_EN);
 
 async function runHostGuardFlow() {
   setProgress(true);
@@ -1188,7 +1206,7 @@ async function runHostGuardFlow() {
       tone
     );
     const hdr = document.createElement("div");
-    hdr.innerHTML = `<span class="badge badge-${rep.risk_level}">${asciiUpper(rep.risk_level)}</span> <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);margin-left:6px">${rep.checked_processes} süreç</span>`;
+    hdr.innerHTML = `<span class="badge badge-${rep.risk_level}">${asciiUpper(rep.risk_level)}</span> <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);margin-left:6px">${rep.checked_processes} ${t("süreç", "processes")}</span>`;
     bubble.appendChild(hdr);
     for (const f of rep.findings) {
       const fi = document.createElement("div"); fi.className = "finding-item";
@@ -1201,7 +1219,7 @@ async function runHostGuardFlow() {
     bEml.onclick = () => openGuidedEmailCard();
     const bDemo = document.createElement("button"); bDemo.className = "btn btn-sm";
     bDemo.textContent = lang === "tr" ? "Örnek Sahte Banka Maili Dene" : "Try Sample Phishing Email";
-    bDemo.onclick = () => runEmailScan(SAMPLE_PHISH_EML);
+    bDemo.onclick = () => runEmailScan(samplePhishEml());
     extra.append(bEml, bDemo);
     bubble.appendChild(extra);
     scrollBottom();
@@ -1232,7 +1250,7 @@ function openGuidedEmailCard(engineTag = "") {
   });
   card.querySelector(".e-demo").onclick = async () => {
     card.classList.add("completed");
-    await runEmailScan(SAMPLE_PHISH_EML);
+    await runEmailScan(samplePhishEml());
   };
   bubble.appendChild(card);
   scrollBottom();
@@ -1268,13 +1286,13 @@ async function runKeygenFlow(replyText) {
     const kp = await newSessionKeypair();
     const bubble = addBotTurn(replyText, "forest");
     const fpRow = document.createElement("div");
-    fpRow.innerHTML = `<span class="step-label">ANAHTAR PARMAK İZİ: </span><span class="fp-pill">${escapeHtml(kp.fingerprint)}</span>`;
+    fpRow.innerHTML = `<span class="step-label">${t("ANAHTAR PARMAK İZİ", "KEY FINGERPRINT")}: </span><span class="fp-pill">${escapeHtml(kp.fingerprint)}</span>`;
     const row = document.createElement("div"); row.className = "action-row";
     const d1 = document.createElement("button"); d1.className = "btn btn-vermilion btn-sm";
-    d1.textContent = "⬇ gizli_anahtarim.pqkey (SAKLA)";
+    d1.textContent = t("⬇ gizli_anahtarim.pqkey (SAKLA)", "⬇ secret_key.pqkey (KEEP SAFE)");
     d1.onclick = () => downloadSecretKey(kp);
     const d2 = document.createElement("button"); d2.className = "btn btn-forest btn-sm";
-    d2.textContent = "⬇ acik_anahtarim.pqpub (Paylaşılabilir)";
+    d2.textContent = t("⬇ acik_anahtarim.pqpub (Paylaşılabilir)", "⬇ public_key.pqpub (shareable)");
     d2.onclick = () => downloadPublicKey(kp);
     row.append(d1, d2);
     bubble.append(fpRow, row);
@@ -1331,7 +1349,7 @@ async function submitMessage(rawMsg) {
         await runHostGuardFlow();
         break;
       case "guard_email_demo":
-        await runEmailScan(SAMPLE_PHISH_EML);
+        await runEmailScan(samplePhishEml());
         break;
       case "guard_email":
         openGuidedEmailCard(engTag);

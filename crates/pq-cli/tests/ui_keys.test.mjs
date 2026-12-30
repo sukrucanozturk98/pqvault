@@ -8,7 +8,7 @@ const html = readFileSync(new URL("../assets/index.html", import.meta.url), "utf
 const script = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>"));
 
 function loadPage() {
-  const page = { elements: [], downloads: [], listeners: {}, byId: {}, confirmAnswer: true, confirms: 0 };
+  const page = { elements: [], texts: [], failing: false, downloads: [], listeners: {}, byId: {}, confirmAnswer: true, confirms: 0, findings: [] };
   const el = () => {
     const children = {};
     const e = {
@@ -16,9 +16,18 @@ function loadPage() {
       classList: { add() {}, remove() {}, toggle() {} },
       append() {}, appendChild() {}, remove() {},
       addEventListener(type, fn) { e.listeners[type] = fn; },
+      removeAttribute() {},
       querySelector: s => (children[s] ||= el()),
       click() { if (e.download) page.downloads.push({ name: e.download, text: page.lastBlob }); },
     };
+    // Record every text ever shown, including ones that are replaced later.
+    for (const prop of ["textContent", "innerHTML", "placeholder"]) {
+      let current;
+      Object.defineProperty(e, prop, {
+        get: () => current,
+        set: v => { current = v; page.texts.push(String(v)); },
+      });
+    }
     page.elements.push(e);
     return e;
   };
@@ -28,22 +37,28 @@ function loadPage() {
   };
   const window = { addEventListener: (type, fn) => { page.listeners[type] = fn; } };
   class Blob { constructor([bytes]) { page.lastBlob = Buffer.from(bytes).toString(); } }
+  const navigator = { clipboard: { writeText() {} } };
   const URL = { createObjectURL: () => "blob:", revokeObjectURL() {} };
   let n = 0;
   const responses = {
     "/api/keygen": () => ({ fingerprint: `FP${++n}`, secret_key_json: `SECRET${n}`, public_key_json: `PUBLIC${n}` }),
     "/api/encrypt": body => ({ output_filename: "a.pqv", output_b64: btoa(`sealed-to-${body.recipient_pqpub_json}`) }),
-    "/api/inspect": () => ({ suite: "argon2id-aes256gcm", sha256: "0".repeat(64) }),
+    "/api/inspect": () => ({ suite: page.suite || "argon2id-aes256gcm", recipient_fingerprint: "FP", sha256: "0".repeat(64) }),
+    "/api/decrypt": () => ({ filename: "a", data_b64: "", size_bytes: 1 }),
+    "/api/secret-encrypt": () => ({ armor: "ARMOR" }),
+    "/api/secret-decrypt": () => ({ suite: "s", secret: "SECRET TEXT" }),
+    "/api/guard/check": () => ({ findings: page.findings, checked_processes: 3, risk_level: "clean" }),
+    "/api/guard/scan-email": () => ({ findings: page.findings, risk_score: 9, risk_level: "high", from: "x" }),
     "/api/migrate": body => ({ output_b64: btoa(`sealed-to-${body.to_recipient_pqpub_json}`) }),
   };
-  const fetch = async (path, init) => ({
+  const fetch = async (path, init) => page.failing ? { ok: false, json: async () => ({ error: "boom" }) } : ({
     ok: true, json: async () => (responses[path] || (() => ({})))(JSON.parse(init.body)),
   });
   class FileReader { readAsArrayBuffer() { this.result = new ArrayBuffer(1); this.onload(); } }
   const api = new Function(
-    "document", "window", "Blob", "URL", "fetch", "FileReader", "requestAnimationFrame", "confirm",
-    `${script}; return { runKeygenFlow, openGuidedEncryptCard, openGuidedDecryptCard };`,
-  )(document, window, Blob, URL, fetch, FileReader, fn => fn(), () => { page.confirms++; return page.confirmAnswer; });
+    "document", "window", "Blob", "URL", "fetch", "FileReader", "requestAnimationFrame", "confirm", "navigator",
+    `${script}; return { I18N, runKeygenFlow, openGuidedEncryptCard, openGuidedDecryptCard, openGuidedWalletCard, openGuidedEmailCard, runHostGuardFlow, runEmailScan };`,
+  )(document, window, Blob, URL, fetch, FileReader, fn => fn(), () => { page.confirms++; return page.confirmAnswer; }, navigator);
   return Object.assign(page, api);
 }
 
@@ -117,4 +132,85 @@ test("leaving or clearing warns only while a secret key is unsaved", async () =>
   assert.equal(leave(), false);
   page.byId["btn-clear"].onclick();
   assert.equal(page.confirms, 1);
+});
+
+const TURKISH = /[çğışöüÇĞİŞÖÜ]|\b(Dosya|Hata|Boyut|Algoritma|Kopyala|Parola|Oturum\w*|Yerel|SAKLA|anahtar\w*)\b/;
+
+test("every translated element has text in both languages", () => {
+  const { I18N } = loadPage();
+  const body = html.slice(html.indexOf("<body"), html.lastIndexOf("<script>"));
+  const keys = [...body.matchAll(/data-i18n="(\w+)"/g)].map(m => m[1]);
+  assert.ok(keys.length > 10);
+  assert.deepEqual(Object.keys(I18N.en).sort(), Object.keys(I18N.tr).sort());
+  for (const key of keys) assert.ok(I18N.en[key], key);
+  for (const text of Object.values(I18N.en)) assert.doesNotMatch(text, TURKISH);
+  for (const [tag, text] of [...body.matchAll(/<[^\/][^>]*>([^<]+)/g)].map(m => [m[0], m[1]])) {
+    if (TURKISH.test(text)) assert.match(tag, /data-i18n=/, `untranslated: ${text}`);
+  }
+});
+
+test("no Turkish text appears in English mode", async () => {
+  // Presses every button on every card, first with working answers and then with errors.
+  for (const failing of [false, true]) {
+    for (const suite of ["argon2id-aes256gcm", "x25519-mlkem768-aes256gcm"]) {
+      const page = loadPage();
+      page.byId["btn-en"].listeners.click();
+      page.texts.length = 0;
+      const press = async root => { root.onclick?.(); await settle(); };
+      const pick = async card => {
+        const input = card.querySelector(".f-in");
+        input.files = [{ name: "a" }];
+        await input.listeners.change();
+        await settle();
+      };
+      const newCard = open => { const from = page.elements.length; open(); return page.elements.slice(from).find(e => e.className === "step-card"); };
+      const pressNew = async from => {
+        for (const e of page.elements.slice(from)) if (e.onclick) await press(e);
+      };
+
+      await page.runKeygenFlow("key ready");
+      for (const mode of ["hybrid", "password"]) {
+        const card = newCard(() => page.openGuidedEncryptCard(mode));
+        await press(button(page, "Encrypt Now"));
+        await pick(card);
+        await press(button(page, "Encrypt Now"));
+        card.querySelector(".p-in").value = "password1";
+        page.failing = failing;
+        await press(button(page, "Encrypt Now"));
+        page.failing = false;
+      }
+
+      page.suite = suite;
+      const open = newCard(() => page.openGuidedDecryptCard());
+      page.failing = failing;
+      await pick(open);
+      page.failing = false;
+      await pick(open);
+      open.querySelector(".d-pass").value = "password1";
+      page.failing = failing;
+      await press(button(page, "Decrypt File"));
+      if (suite.startsWith("argon2id")) await press(button(page, "Upgrade to Hybrid PQC"));
+      page.failing = false;
+
+      const wallet = newCard(() => page.openGuidedWalletCard());
+      wallet.querySelector(".w-sec").value = "secret";
+      wallet.querySelector(".w-pass").value = "password1";
+      page.failing = failing;
+      const before = page.elements.length;
+      await press(wallet.querySelector(".w-btn-enc"));
+      await press(wallet.querySelector(".w-btn-dec"));
+      page.failing = false;
+      await pressNew(before);
+
+      page.openGuidedEmailCard();
+      for (page.findings of [[], [{ severity: "high", title: "t", detail: "d" }]]) {
+        await page.runHostGuardFlow();
+        await page.runEmailScan("x");
+      }
+      page.byId["btn-clear"].onclick();
+
+      assert.ok(page.texts.length > 60);
+      for (const text of page.texts) assert.doesNotMatch(text, TURKISH);
+    }
+  }
 });

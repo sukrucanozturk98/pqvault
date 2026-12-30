@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The web page no longer shows Turkish text when set to English.
+- In English, the "Scan My Computer" card and requests such as "generate key" now work instead of
+  showing the help message.
+
 ## 0.5.0
 
 A review of v0.4 found ways to lose data, leak secrets, and be misled about whose key you
