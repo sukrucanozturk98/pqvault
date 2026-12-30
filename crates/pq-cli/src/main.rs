@@ -1,4 +1,5 @@
 mod chat;
+mod ui;
 
 use std::fs;
 use std::io::{self, Read};
@@ -117,8 +118,15 @@ enum Commands {
         action: GuardCommands,
     },
 
-    /// Start the 100% offline Turkish/English interactive assistant
+    /// Start the 100% offline Turkish/English interactive assistant in terminal
     Chat,
+
+    /// Launch the 100% offline local drag-and-drop & chat web UI (127.0.0.1 only)
+    Ui {
+        /// Localhost port to bind (defaults to 7878)
+        #[arg(short, long, default_value_t = 7878)]
+        port: u16,
+    },
 }
 
 #[derive(Subcommand)]
@@ -439,6 +447,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         Commands::Chat => {
             chat::run_chat()?;
+        }
+
+        Commands::Ui { port } => {
+            ui::run_ui_server(port)?;
         }
     }
 

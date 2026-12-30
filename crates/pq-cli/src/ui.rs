@@ -1,0 +1,1040 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use pq_crypto::{
+    HybridPublicKey, HybridSecretKey, KdfProfile, PayloadKind, TargetCredential, UnlockCredential,
+    decode_auto, decrypt_secret_text, decrypt_secret_text_hybrid, decrypt_with_password,
+    decrypt_with_secret_key, encode_armor, encrypt_secret_text_armor,
+    encrypt_secret_text_hybrid_armor, encrypt_with_password, encrypt_with_public_key,
+    generate_hybrid_keypair, inspect_bytes, migrate_bytes,
+};
+use pq_guard::{run_preflight_check, scan_eml_str};
+use rand::RngCore;
+use rand::rngs::OsRng;
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+const INDEX_HTML_TEMPLATE: &str = include_str!("../assets/index.html");
+const MAX_BODY_BYTES: usize = 64 * 1024 * 1024; // 64 MiB cap
+
+/// Starts the 100% local (`127.0.0.1`) PQVault web UI with an ephemeral per-session CSRF token.
+pub fn run_ui_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
+    let addr = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&addr)?;
+
+    let mut token_bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut token_bytes);
+    let session_token = Arc::new(hex::encode(token_bytes));
+
+    println!("================================================================");
+    println!("  PQVault Local UI v0.4 (100% Offline — 127.0.0.1 only)");
+    println!("================================================================");
+    println!("  URL   : http://{addr}");
+    println!("  Scope : Loopback only (zero external requests, session-token protected)");
+    println!("  Stop  : Press Ctrl+C");
+    println!();
+
+    for stream in listener.incoming() {
+        match stream {
+            Ok(stream) => {
+                let tok = Arc::clone(&session_token);
+                thread::spawn(move || {
+                    let _ = handle_connection(stream, &tok);
+                });
+            }
+            Err(e) => eprintln!("[ui] connection error: {e}"),
+        }
+    }
+
+    Ok(())
+}
+
+fn handle_connection(mut stream: TcpStream, expected_token: &str) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line)? == 0 {
+        return Ok(());
+    }
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        return write_json(&mut stream, 400, r#"{"error":"malformed request"}"#);
+    }
+    let method = parts[0];
+    let path = parts[1].split('?').next().unwrap_or(parts[1]);
+
+    let mut headers = HashMap::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+
+    if method == "GET" && (path == "/" || path == "/index.html") {
+        let html = INDEX_HTML_TEMPLATE.replace("__PQV_SESSION_TOKEN__", expected_token);
+        return write_html(&mut stream, &html);
+    }
+
+    if method == "GET" && path == "/api/health" {
+        return write_json(
+            &mut stream,
+            200,
+            r#"{"status":"ok","version":"0.4.0","offline":true}"#,
+        );
+    }
+
+    if method != "POST" {
+        return write_json(&mut stream, 405, r#"{"error":"method not allowed"}"#);
+    }
+
+    // Verify per-session token on all state-changing/crypto API calls (blocks cross-origin CSRF).
+    let provided_token = headers.get("x-pqvault-token").map(String::as_str);
+    if provided_token != Some(expected_token) {
+        return write_json(
+            &mut stream,
+            403,
+            r#"{"error":"invalid or missing session token"}"#,
+        );
+    }
+
+    let content_len: usize = headers
+        .get("content-length")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    if content_len > MAX_BODY_BYTES {
+        return write_json(
+            &mut stream,
+            413,
+            r#"{"error":"payload exceeds 64 MiB limit"}"#,
+        );
+    }
+
+    let mut body = vec![0u8; content_len];
+    if content_len > 0 {
+        reader.read_exact(&mut body)?;
+    }
+
+    match dispatch_api(path, &body) {
+        Ok(json) => write_json(&mut stream, 200, &json),
+        Err(msg) => {
+            let err_json = serde_json::json!({ "error": msg }).to_string();
+            write_json(&mut stream, 400, &err_json)
+        }
+    }
+}
+
+fn write_html(stream: &mut TcpStream, body: &str) -> std::io::Result<()> {
+    let bytes = body.as_bytes();
+    let header = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: text/html; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
+        bytes.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(bytes)?;
+    stream.flush()
+}
+
+fn write_json(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        _ => "Error",
+    };
+    let bytes = body.as_bytes();
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: application/json; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
+        bytes.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(bytes)?;
+    stream.flush()
+}
+
+// ============================================================================
+// JSON API Handlers (publicly testable for unit tests)
+// ============================================================================
+
+#[derive(Deserialize)]
+struct EncryptFileReq {
+    filename: String,
+    data_b64: String,
+    mode: String, // "password" | "hybrid"
+    password: Option<String>,
+    paranoid: Option<bool>,
+    recipient_pqpub_json: Option<String>,
+    armor: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct DecryptFileReq {
+    data_b64: String,
+    password: Option<String>,
+    identity_pqkey_json: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InspectReq {
+    data_b64: String,
+}
+
+#[derive(Deserialize)]
+struct SecretEncryptReq {
+    secret: String,
+    mode: String, // "password" | "hybrid"
+    password: Option<String>,
+    paranoid: Option<bool>,
+    recipient_pqpub_json: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SecretDecryptReq {
+    armor: String,
+    password: Option<String>,
+    identity_pqkey_json: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MigrateReq {
+    data_b64: String,
+    from_password: Option<String>,
+    from_identity_pqkey_json: Option<String>,
+    to_mode: String, // "password" | "hybrid"
+    to_password: Option<String>,
+    to_paranoid: Option<bool>,
+    to_recipient_pqpub_json: Option<String>,
+    output_armor: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct ScanEmailReq {
+    raw_eml: String,
+}
+
+#[derive(Deserialize)]
+struct AssistantPlanReq {
+    message: String,
+    attached_filename: Option<String>,
+    has_session_key: Option<bool>,
+    lang: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AssistantPlanResp {
+    action: String,
+    reply: String,
+    engine: String,
+}
+
+#[derive(Serialize)]
+struct KeygenResp {
+    fingerprint: String,
+    public_key_json: String,
+    secret_key_json: String,
+    suite: String,
+}
+
+pub fn dispatch_api(path: &str, body: &[u8]) -> Result<String, String> {
+    match path {
+        "/api/keygen" => {
+            let (sk, pk) = generate_hybrid_keypair();
+            let fp = pk.fingerprint().map_err(|e| e.to_string())?;
+            let pk_json = serde_json::to_string_pretty(&pk).map_err(|e| e.to_string())?;
+            let sk_json = serde_json::to_string_pretty(&sk).map_err(|e| e.to_string())?;
+            let resp = KeygenResp {
+                fingerprint: fp,
+                public_key_json: pk_json,
+                secret_key_json: sk_json,
+                suite: "x25519-mlkem768-aes256gcm".into(),
+            };
+            serde_json::to_string(&resp).map_err(|e| e.to_string())
+        }
+
+        "/api/encrypt" => {
+            let req: EncryptFileReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let raw_data = Zeroizing::new(
+                BASE64
+                    .decode(req.data_b64.as_bytes())
+                    .map_err(|e| format!("invalid base64: {e}"))?,
+            );
+
+            let envelope = if req.mode == "hybrid" {
+                let pk_json = req
+                    .recipient_pqpub_json
+                    .as_deref()
+                    .ok_or("missing recipient .pqpub public key")?;
+                let pk: HybridPublicKey = serde_json::from_str(pk_json)
+                    .map_err(|e| format!("invalid .pqpub JSON: {e}"))?;
+                encrypt_with_public_key(&raw_data, &req.filename, PayloadKind::File, &pk)
+                    .map_err(|e| e.to_string())?
+            } else {
+                let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                if pass.len() < 8 {
+                    return Err("Password must be at least 8 characters".into());
+                }
+                let profile = if req.paranoid.unwrap_or(false) {
+                    KdfProfile::Paranoid
+                } else {
+                    KdfProfile::Standard
+                };
+                encrypt_with_password(
+                    &raw_data,
+                    &req.filename,
+                    PayloadKind::File,
+                    pass.as_bytes(),
+                    profile,
+                )
+                .map_err(|e| e.to_string())?
+            };
+
+            let (out_bytes, ext) = if req.armor.unwrap_or(false) {
+                (encode_armor(&envelope).into_bytes(), "pqv.txt")
+            } else {
+                (envelope, "pqv")
+            };
+
+            let report = inspect_bytes(&decode_auto(&out_bytes).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+
+            Ok(serde_json::json!({
+                "output_filename": format!("{}.{ext}", req.filename),
+                "output_b64": BASE64.encode(&out_bytes),
+                "suite": report.header.suite.to_string(),
+                "total_bytes": report.total_bytes,
+                "sha256": report.envelope_sha256
+            })
+            .to_string())
+        }
+
+        "/api/decrypt" => {
+            let req: DecryptFileReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let raw_in = BASE64
+                .decode(req.data_b64.as_bytes())
+                .map_err(|e| format!("invalid base64: {e}"))?;
+            let envelope = decode_auto(&raw_in).map_err(|e| e.to_string())?;
+            let info = inspect_bytes(&envelope).map_err(|e| e.to_string())?;
+
+            let vault = match info.header.suite {
+                pq_crypto::SuiteId::X25519MlKem768Aes256Gcm => {
+                    let sk_json = req
+                        .identity_pqkey_json
+                        .as_deref()
+                        .ok_or("This vault requires your Hybrid PQC `.pqkey` secret key")?;
+                    let sk: HybridSecretKey = serde_json::from_str(sk_json)
+                        .map_err(|e| format!("invalid .pqkey JSON: {e}"))?;
+                    decrypt_with_secret_key(&envelope, &sk).map_err(|e| e.to_string())?
+                }
+                pq_crypto::SuiteId::Argon2idAes256Gcm => {
+                    let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                    decrypt_with_password(&envelope, pass.as_bytes()).map_err(|e| e.to_string())?
+                }
+            };
+
+            let name = if vault.metadata.name.is_empty() {
+                "restored_file.bin".to_string()
+            } else {
+                vault.metadata.name.clone()
+            };
+
+            Ok(serde_json::json!({
+                "filename": name,
+                "payload_kind": vault.header.payload_kind,
+                "suite": vault.header.suite.to_string(),
+                "data_b64": BASE64.encode(&*vault.data),
+                "size_bytes": vault.data.len()
+            })
+            .to_string())
+        }
+
+        "/api/inspect" => {
+            let req: InspectReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let raw_in = BASE64
+                .decode(req.data_b64.as_bytes())
+                .map_err(|e| format!("invalid base64: {e}"))?;
+            let envelope = decode_auto(&raw_in).map_err(|e| e.to_string())?;
+            let report = inspect_bytes(&envelope).map_err(|e| e.to_string())?;
+
+            Ok(serde_json::json!({
+                "version": report.header.version,
+                "suite": report.header.suite.to_string(),
+                "description": report.header.suite.human_description(),
+                "status": report.header.suite.status().to_string(),
+                "payload_kind": report.header.payload_kind,
+                "kdf": report.header.kdf,
+                "recipient_fingerprint": report.header.hybrid.as_ref().map(|h| h.recipient_fingerprint.clone()),
+                "total_bytes": report.total_bytes,
+                "ciphertext_bytes": report.ciphertext_bytes,
+                "sha256": report.envelope_sha256
+            })
+            .to_string())
+        }
+
+        "/api/secret-encrypt" => {
+            let req: SecretEncryptReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let secret = Zeroizing::new(req.secret);
+            if secret.trim().is_empty() {
+                return Err("Secret text cannot be empty".into());
+            }
+
+            let armor = if req.mode == "hybrid" {
+                let pk_json = req
+                    .recipient_pqpub_json
+                    .as_deref()
+                    .ok_or("missing recipient .pqpub public key")?;
+                let pk: HybridPublicKey = serde_json::from_str(pk_json)
+                    .map_err(|e| format!("invalid .pqpub JSON: {e}"))?;
+                encrypt_secret_text_hybrid_armor(&secret, &pk).map_err(|e| e.to_string())?
+            } else {
+                let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                if pass.len() < 8 {
+                    return Err("Password must be at least 8 characters".into());
+                }
+                let profile = if req.paranoid.unwrap_or(true) {
+                    KdfProfile::Paranoid
+                } else {
+                    KdfProfile::Standard
+                };
+                encrypt_secret_text_armor(&secret, pass.as_bytes(), profile)
+                    .map_err(|e| e.to_string())?
+            };
+
+            Ok(serde_json::json!({ "armor": armor }).to_string())
+        }
+
+        "/api/secret-decrypt" => {
+            let req: SecretDecryptReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let envelope = decode_auto(req.armor.as_bytes()).map_err(|e| e.to_string())?;
+            let info = inspect_bytes(&envelope).map_err(|e| e.to_string())?;
+
+            let plaintext = match info.header.suite {
+                pq_crypto::SuiteId::X25519MlKem768Aes256Gcm => {
+                    let sk_json = req.identity_pqkey_json.as_deref().ok_or(
+                        "This armored secret requires your Hybrid PQC `.pqkey` secret key",
+                    )?;
+                    let sk: HybridSecretKey = serde_json::from_str(sk_json)
+                        .map_err(|e| format!("invalid .pqkey JSON: {e}"))?;
+                    decrypt_secret_text_hybrid(req.armor.as_bytes(), &sk)
+                        .map_err(|e| e.to_string())?
+                }
+                pq_crypto::SuiteId::Argon2idAes256Gcm => {
+                    let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                    decrypt_secret_text(req.armor.as_bytes(), pass.as_bytes())
+                        .map_err(|e| e.to_string())?
+                }
+            };
+
+            Ok(serde_json::json!({
+                "secret": &*plaintext,
+                "suite": info.header.suite.to_string()
+            })
+            .to_string())
+        }
+
+        "/api/migrate" => {
+            let req: MigrateReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let raw_in = BASE64
+                .decode(req.data_b64.as_bytes())
+                .map_err(|e| format!("invalid base64: {e}"))?;
+            let envelope = decode_auto(&raw_in).map_err(|e| e.to_string())?;
+            let info = inspect_bytes(&envelope).map_err(|e| e.to_string())?;
+
+            let src_sk = match info.header.suite {
+                pq_crypto::SuiteId::X25519MlKem768Aes256Gcm => {
+                    let sk_json = req
+                        .from_identity_pqkey_json
+                        .as_deref()
+                        .ok_or("Source vault requires `.pqkey` secret key")?;
+                    Some(
+                        serde_json::from_str::<HybridSecretKey>(sk_json)
+                            .map_err(|e| format!("invalid source .pqkey JSON: {e}"))?,
+                    )
+                }
+                pq_crypto::SuiteId::Argon2idAes256Gcm => None,
+            };
+            let src_pass = if src_sk.is_none() {
+                Some(Zeroizing::new(
+                    req.from_password
+                        .ok_or("Source vault requires current password")?,
+                ))
+            } else {
+                None
+            };
+
+            let dst_pk = if req.to_mode == "hybrid" {
+                let pk_json = req
+                    .to_recipient_pqpub_json
+                    .as_deref()
+                    .ok_or("Target Hybrid PQC requires `.pqpub` public key")?;
+                Some(
+                    serde_json::from_str::<HybridPublicKey>(pk_json)
+                        .map_err(|e| format!("invalid target .pqpub JSON: {e}"))?,
+                )
+            } else {
+                None
+            };
+            let dst_pass = if dst_pk.is_none() {
+                let p = Zeroizing::new(req.to_password.ok_or("Target password required")?);
+                if p.len() < 8 {
+                    return Err("New password must be at least 8 characters".into());
+                }
+                Some(p)
+            } else {
+                None
+            };
+
+            let unlock = match (&src_sk, &src_pass) {
+                (Some(sk), _) => UnlockCredential::HybridSecretKey(sk),
+                (None, Some(p)) => UnlockCredential::Password(p.as_bytes()),
+                _ => unreachable!(),
+            };
+            let target = match (&dst_pk, &dst_pass) {
+                (Some(pk), _) => TargetCredential::HybridPublicKey(pk),
+                (None, Some(p)) => TargetCredential::Password {
+                    password: p.as_bytes(),
+                    profile: if req.to_paranoid.unwrap_or(true) {
+                        KdfProfile::Paranoid
+                    } else {
+                        KdfProfile::Standard
+                    },
+                },
+                _ => unreachable!(),
+            };
+
+            let (upgraded, report) =
+                migrate_bytes(&raw_in, unlock, target, req.output_armor.unwrap_or(false))
+                    .map_err(|e| e.to_string())?;
+
+            Ok(serde_json::json!({
+                "from_suite": report.from_suite.to_string(),
+                "to_suite": report.to_suite.to_string(),
+                "output_b64": BASE64.encode(&upgraded),
+                "total_bytes": upgraded.len()
+            })
+            .to_string())
+        }
+
+        "/api/guard/check" => {
+            let report = run_preflight_check(None);
+            serde_json::to_string(&report).map_err(|e| e.to_string())
+        }
+
+        "/api/guard/scan-email" => {
+            let req: ScanEmailReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let report = scan_eml_str(&req.raw_eml);
+            serde_json::to_string(&report).map_err(|e| e.to_string())
+        }
+
+        "/api/assistant/status" => {
+            let ollama_model = detect_local_ollama_model();
+            Ok(serde_json::json!({
+                "offline": true,
+                "engine": if let Some(ref m) = ollama_model {
+                    format!("ollama:{m}")
+                } else {
+                    "local".to_string()
+                },
+                "ollama_available": ollama_model.is_some(),
+                "ollama_model": ollama_model
+            })
+            .to_string())
+        }
+
+        "/api/assistant/plan" => {
+            let req: AssistantPlanReq =
+                serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+            let plan = plan_assistant_turn(&req);
+            serde_json::to_string(&plan).map_err(|e| e.to_string())
+        }
+
+        _ => Err(format!("unknown API endpoint: {path}")),
+    }
+}
+
+/// Checks if a local Ollama instance is listening on `127.0.0.1:11434` (strictly loopback,
+/// fast 250ms timeout) and returns the first installed model name if available.
+fn detect_local_ollama_model() -> Option<String> {
+    let addr: SocketAddr = "127.0.0.1:11434".parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(250)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+
+    let req = "GET /api/tags HTTP/1.1\r\nHost: 127.0.0.1:11434\r\nConnection: close\r\n\r\n";
+    stream.write_all(req.as_bytes()).ok()?;
+
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).ok()?;
+    let body = resp.split("\r\n\r\n").nth(1)?;
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    parsed["models"]
+        .as_array()?
+        .first()?
+        .get("name")?
+        .as_str()
+        .map(String::from)
+}
+
+/// Queries local Ollama (`127.0.0.1:11434/api/generate`) purely for intent classification
+/// and natural reply phrasing. Passwords, secret keys, and file contents are NEVER sent.
+fn try_ollama_plan(model: &str, req: &AssistantPlanReq) -> Option<AssistantPlanResp> {
+    let addr: SocketAddr = "127.0.0.1:11434".parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(12)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+
+    let lang = req.lang.as_deref().unwrap_or("tr");
+    let attached = req.attached_filename.as_deref().unwrap_or("none");
+    let has_key = req.has_session_key.unwrap_or(false);
+
+    let prompt = format!(
+        "You are PQVault's 100% offline local assistant. Classify the user's intent into ONE exact action from: \
+         encrypt_hybrid, encrypt_password, encrypt_choose, decrypt, inspect, cold_wallet_encrypt, cold_wallet_decrypt, \
+         keygen, migrate, guard_host, guard_email, guard_email_demo, help, chat.\n\
+         Respond ONLY with valid JSON: {{\"action\":\"<one_action>\",\"reply\":\"<short friendly 1-2 sentence reply in {lang}>\"}}.\n\
+         Context: attached_file={attached}, has_session_key={has_key}.\n\
+         User message: {}",
+        req.message
+    );
+
+    let payload = serde_json::json!({
+        "model": model,
+        "prompt": prompt,
+        "format": "json",
+        "stream": false
+    })
+    .to_string();
+
+    let http_req = format!(
+        "POST /api/generate HTTP/1.1\r\nHost: 127.0.0.1:11434\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        payload.len(),
+        payload
+    );
+    stream.write_all(http_req.as_bytes()).ok()?;
+
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    let body = raw.split("\r\n\r\n").nth(1)?;
+    let outer: serde_json::Value = serde_json::from_str(body).ok()?;
+    let inner_str = outer.get("response")?.as_str()?;
+    let inner: serde_json::Value = serde_json::from_str(inner_str).ok()?;
+    let action = inner.get("action")?.as_str()?.to_string();
+    let reply = inner.get("reply")?.as_str()?.to_string();
+
+    const VALID_ACTIONS: &[&str] = &[
+        "encrypt_hybrid",
+        "encrypt_password",
+        "encrypt_choose",
+        "decrypt",
+        "inspect",
+        "cold_wallet_encrypt",
+        "cold_wallet_decrypt",
+        "keygen",
+        "migrate",
+        "guard_host",
+        "guard_email",
+        "guard_email_demo",
+        "help",
+        "chat",
+    ];
+    if !VALID_ACTIONS.contains(&action.as_str()) {
+        return None;
+    }
+
+    Some(AssistantPlanResp {
+        action,
+        reply,
+        engine: format!("ollama:{model}"),
+    })
+}
+
+fn plan_assistant_turn(req: &AssistantPlanReq) -> AssistantPlanResp {
+    // Fast-path exact ASCII armor paste detection — never send encrypted armor blocks to an LLM.
+    if req
+        .message
+        .contains("-----BEGIN PQVAULT ENCRYPTED DATA-----")
+    {
+        let is_en = req.lang.as_deref() == Some("en");
+        return AssistantPlanResp {
+            action: "cold_wallet_decrypt".into(),
+            reply: if is_en {
+                "Detected an armored PQVault block. Enter your password or secret key below to unlock it purely in RAM.".into()
+            } else {
+                "Zırhlı bir PQVault bloğu algıladım. Aşağıdan parolanı veya gizli anahtarını girerek diske hiç yazmadan RAM'de açabilirsin.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    if let Some(model) = detect_local_ollama_model()
+        && let Some(plan) = try_ollama_plan(&model, req)
+    {
+        return plan;
+    }
+
+    plan_intent_local(req)
+}
+
+/// Deterministic, zero-dependency, 100% offline Turkish & English natural intent router.
+fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
+    let lower = req.message.to_lowercase();
+    let is_en = req.lang.as_deref() == Some("en");
+    let attached_lower = req
+        .attached_filename
+        .as_deref()
+        .unwrap_or("")
+        .to_lowercase();
+
+    let wants_decrypt = lower.contains("çöz")
+        || lower.contains("coz")
+        || lower.contains("aç")
+        || lower.contains("ac ")
+        || lower == "ac"
+        || lower.contains("decrypt")
+        || lower.contains("unlock")
+        || lower.contains("open");
+
+    let wants_encrypt = lower.contains("şifrele")
+        || lower.contains("sifrele")
+        || lower.contains("kilitle")
+        || lower.contains("gizle")
+        || lower.contains("koru")
+        || lower.contains("sakla")
+        || lower.contains("mühürle")
+        || lower.contains("muhurle")
+        || lower.contains("encrypt")
+        || lower.contains("lock")
+        || lower.contains("seal");
+
+    let wants_pqc = lower.contains("kuantum")
+        || lower.contains("quantum")
+        || lower.contains("hibrit")
+        || lower.contains("hybrid")
+        || lower.contains("ml-kem")
+        || lower.contains("pqc");
+
+    let wants_pass = lower.contains("parola")
+        || lower.contains("şifre ile")
+        || lower.contains("sifre ile")
+        || lower.contains("password")
+        || lower.contains("passphrase");
+
+    // 1. Cold wallet / seed phrase
+    if lower.contains("cüzdan")
+        || lower.contains("cuzdan")
+        || lower.contains("wallet")
+        || lower.contains("seed")
+        || lower.contains("kelime")
+        || lower.contains("kurtarma")
+        || lower.contains("not")
+    {
+        if wants_decrypt {
+            return AssistantPlanResp {
+                action: "cold_wallet_decrypt".into(),
+                reply: if is_en {
+                    "Paste your ASCII Armor block below and I will unlock it purely in RAM.".into()
+                } else {
+                    "Zırhlı metnini aşağıya yapıştır, diske tek bir bayt yazmadan RAM içinde açayım.".into()
+                },
+                engine: "local".into(),
+            };
+        }
+        return AssistantPlanResp {
+            action: "cold_wallet_encrypt".into(),
+            reply: if is_en {
+                "Let's seal your cold-wallet seed phrase or secret note into printable ASCII Armor. Plaintext never touches disk.".into()
+            } else {
+                "Soğuk cüzdan kurtarma kelimelerini veya gizli notunu yazdırılabilir ASCII Armor ile mühürleyelim. Düz metin diske hiç yazılmaz.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 2. Email / phishing scan
+    if attached_lower.ends_with(".eml")
+        || lower.contains("mail")
+        || lower.contains("eposta")
+        || lower.contains("e-posta")
+        || lower.contains("eml")
+        || lower.contains("phish")
+        || lower.contains("sahte")
+        || lower.contains("oltalama")
+    {
+        if lower.contains("örnek")
+            || lower.contains("ornek")
+            || lower.contains("demo")
+            || lower.contains("test")
+            || lower.contains("sample")
+        {
+            return AssistantPlanResp {
+                action: "guard_email_demo".into(),
+                reply: if is_en {
+                    "Running an offline phishing analysis on a sample spoofed bank email right now."
+                        .into()
+                } else {
+                    "Örnek bir sahte banka e-postasını çevrimdışı analiz ediyorum.".into()
+                },
+                engine: "local".into(),
+            };
+        }
+        return AssistantPlanResp {
+            action: "guard_email".into(),
+            reply: if is_en {
+                "Analyzing the email offline for SPF/DKIM/DMARC spoofing, dangerous attachments, and raw IP links.".into()
+            } else {
+                "E-postayı SPF/DKIM/DMARC sahteciliği, tehlikeli ekler ve şüpheli linkler için çevrimdışı tarıyorum.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 3. Host pre-flight check / virus / spyware check
+    if lower.contains("sistem")
+        || lower.contains("bilgisayar")
+        || lower.contains("virüs")
+        || lower.contains("virus")
+        || lower.contains("dinle")
+        || lower.contains("şüpheli")
+        || lower.contains("supheli")
+        || lower.contains("ortam")
+        || lower.contains("guard")
+        || lower.contains("host")
+        || lower.contains("tara")
+    {
+        return AssistantPlanResp {
+            action: "guard_host".into(),
+            reply: if is_en {
+                "Running a local pre-flight host check across running processes and runtime injection variables.".into()
+            } else {
+                "Bilgisayarındaki çalışan süreçleri ve şüpheli enjeksiyon değişkenlerini şimdi çevrimdışı tarıyorum.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 4. Crypto-agile migrate / upgrade
+    if lower.contains("yükselt")
+        || lower.contains("yukselt")
+        || lower.contains("migrate")
+        || lower.contains("upgrade")
+        || lower.contains("taşı")
+        || lower.contains("tasi")
+    {
+        return AssistantPlanResp {
+            action: "migrate".into(),
+            reply: if is_en {
+                "Let's upgrade your existing `.pqv` vault purely in RAM to Hybrid Post-Quantum (`X25519 + ML-KEM-768`) or Paranoid Argon2id.".into()
+            } else {
+                "Eski `.pqv` kasanı diske düz metin yazmadan doğrudan RAM içinde Hibrit Post-Kuantum (`X25519 + ML-KEM-768`) standardına yükseltelim.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 5. Inspect
+    if lower.contains("incele") || lower.contains("inspect") || lower.contains("hangi algoritma") {
+        return AssistantPlanResp {
+            action: "inspect".into(),
+            reply: if is_en {
+                "Inspecting the `.pqv` header and cipher suite without needing any password.".into()
+            } else {
+                "`.pqv` dosyasının başlığını ve kriptografik durumunu parola gerekmeden inceliyorum.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 6. Key generation
+    if (lower.contains("anahtar") || lower.contains("keygen") || lower.contains("keypair"))
+        && !wants_encrypt
+        && !wants_decrypt
+    {
+        return AssistantPlanResp {
+            action: "keygen".into(),
+            reply: if is_en {
+                "Generating a fresh Hybrid Post-Quantum (`X25519 + ML-KEM-768`, NIST FIPS 203) keypair for this session.".into()
+            } else {
+                "Hemen taze bir Hibrit Post-Kuantum (`X25519 + ML-KEM-768`, NIST FIPS 203) anahtar çifti üretip bu oturuma hazırlıyorum.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 7. Decrypt `.pqv`
+    if wants_decrypt || attached_lower.ends_with(".pqv") || attached_lower.ends_with(".pqv.txt") {
+        return AssistantPlanResp {
+            action: "decrypt".into(),
+            reply: if is_en {
+                "Let's unlock your encrypted `.pqv` file cleanly in RAM and restore the original file.".into()
+            } else {
+                "Şifreli `.pqv` dosyanı inceleyip orijinal adıyla geri açalım.".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 8. Encrypt file (Hybrid vs Password vs Ask inline)
+    if wants_encrypt || !attached_lower.is_empty() {
+        if wants_pqc && !wants_pass {
+            return AssistantPlanResp {
+                action: "encrypt_hybrid".into(),
+                reply: if is_en {
+                    "Sealing with Hybrid Post-Quantum (`X25519 + ML-KEM-768 + AES-256-GCM`). If you don't have a key yet, I'll generate one automatically.".into()
+                } else {
+                    "Hibrit Post-Kuantum (`X25519 + ML-KEM-768 + AES-256-GCM`) ile mühürlüyorum — anahtarın yoksa ben otomatik üretip sana teslim edeceğim.".into()
+                },
+                engine: "local".into(),
+            };
+        }
+        if wants_pass {
+            return AssistantPlanResp {
+                action: "encrypt_password".into(),
+                reply: if is_en {
+                    "Let's seal your file with Paranoid Argon2id + AES-256-GCM. Enter a password below or generate one in 1 click.".into()
+                } else {
+                    "Dosyanı Paranoid Argon2id + AES-256-GCM ile kilitleyelim. Aşağıya parolanı gir veya tek tıkla güçlü parola üret.".into()
+                },
+                engine: "local".into(),
+            };
+        }
+        return AssistantPlanResp {
+            action: "encrypt_choose".into(),
+            reply: if is_en {
+                "How would you like me to seal your file? Pick Hybrid Post-Quantum (zero password needed, auto-key) or Password mode:".into()
+            } else {
+                "Dosyanı hangi yöntemle mühürlememi istersin? Aşağıdan seçmen yeterli, gerisini ben hallediyorum:".into()
+            },
+            engine: "local".into(),
+        };
+    }
+
+    // 9. Greeting / help fallback
+    AssistantPlanResp {
+        action: "help".into(),
+        reply: if is_en {
+            "I'm your 100% offline PQVault assistant. Drag any file anywhere onto this window or tell me what you need: \"encrypt this with quantum security\", \"protect my cold wallet\", \"unlock my .pqv file\", \"scan my computer\", or \"test a phishing email\".".into()
+        } else {
+            "Ben PQVault'un %100 çevrimdışı yerel asistanıyım. Herhangi bir dosyanı bu pencereye sürükleyip bırakabilir veya doğrudan ne yapmak istediğini yazabilirsin:\n• \"Bu dosyayı kuantum güvenliğiyle şifrele\"\n• \"Soğuk cüzdanımı saklamak istiyorum\"\n• \"Şifreli dosyamı aç\" veya \"yükselt\"\n• \"Bilgisayarımda şüpheli bir şey var mı?\"\n• \"Örnek sahte mail tara\"".into()
+        },
+        engine: "local".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ui_api_keygen_encrypt_inspect_decrypt_hybrid_flow() {
+        let kp_str = dispatch_api("/api/keygen", b"{}").unwrap();
+        let kp: serde_json::Value = serde_json::from_str(&kp_str).unwrap();
+        let pk_json = kp["public_key_json"].as_str().unwrap();
+        let sk_json = kp["secret_key_json"].as_str().unwrap();
+        let fp = kp["fingerprint"].as_str().unwrap();
+        assert_eq!(fp.len(), 14);
+
+        let enc_req = serde_json::json!({
+            "filename": "wallet_backup.txt",
+            "data_b64": BASE64.encode(b"my-cold-wallet-secret-2026"),
+            "mode": "hybrid",
+            "recipient_pqpub_json": pk_json
+        });
+        let enc_str = dispatch_api("/api/encrypt", enc_req.to_string().as_bytes()).unwrap();
+        let enc: serde_json::Value = serde_json::from_str(&enc_str).unwrap();
+        assert_eq!(enc["suite"].as_str().unwrap(), "x25519-mlkem768-aes256gcm");
+        let pqv_b64 = enc["output_b64"].as_str().unwrap();
+
+        let dec_req = serde_json::json!({
+            "data_b64": pqv_b64,
+            "identity_pqkey_json": sk_json
+        });
+        let dec_str = dispatch_api("/api/decrypt", dec_req.to_string().as_bytes()).unwrap();
+        let dec: serde_json::Value = serde_json::from_str(&dec_str).unwrap();
+        assert_eq!(dec["filename"].as_str().unwrap(), "wallet_backup.txt");
+        let restored = BASE64
+            .decode(dec["data_b64"].as_str().unwrap().as_bytes())
+            .unwrap();
+        assert_eq!(restored, b"my-cold-wallet-secret-2026");
+    }
+
+    #[test]
+    fn test_ui_api_guard_endpoints() {
+        let host_str = dispatch_api("/api/guard/check", b"{}").unwrap();
+        let host: serde_json::Value = serde_json::from_str(&host_str).unwrap();
+        assert!(host.get("risk_level").is_some());
+
+        let eml_req = serde_json::json!({
+            "raw_eml": "From: a@bank.com\r\nReply-To: b@evil.xyz\r\nAuthentication-Results: spf=fail; dmarc=fail\r\n\r\nClick http://1.2.3.4/login"
+        });
+        let eml_str =
+            dispatch_api("/api/guard/scan-email", eml_req.to_string().as_bytes()).unwrap();
+        let eml: serde_json::Value = serde_json::from_str(&eml_str).unwrap();
+        assert!(eml["risk_score"].as_u64().unwrap() >= 70);
+    }
+
+    #[test]
+    fn test_ui_api_assistant_local_intent_routing() {
+        let req1 = serde_json::json!({
+            "message": "bu fotoğrafı kuantum güvenliğiyle şifrele",
+            "attached_filename": "tatil.jpg",
+            "lang": "tr"
+        });
+        let resp1: AssistantPlanResp = serde_json::from_str(
+            &dispatch_api("/api/assistant/plan", req1.to_string().as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp1.action, "encrypt_hybrid");
+
+        let req2 = serde_json::json!({
+            "message": "soğuk cüzdanımı korumak istiyorum",
+            "lang": "tr"
+        });
+        let resp2: AssistantPlanResp = serde_json::from_str(
+            &dispatch_api("/api/assistant/plan", req2.to_string().as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp2.action, "cold_wallet_encrypt");
+
+        let req3 = serde_json::json!({
+            "message": "bilgisayarımda virüs veya şüpheli bir şey var mı",
+            "lang": "tr"
+        });
+        let resp3: AssistantPlanResp = serde_json::from_str(
+            &dispatch_api("/api/assistant/plan", req3.to_string().as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp3.action, "guard_host");
+    }
+}

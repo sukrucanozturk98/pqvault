@@ -9,8 +9,9 @@ PQVault is designed to protect sensitive data against long-term **"Harvest Now, 
 
 ---
 
-## Features (v0.3)
+## Features (v0.4)
 
+- **100% Offline Guided Conversational UI (`pqvault ui`):** Single-screen Swiss Archival Minimalism interface with guided step cards (drag-and-drop file encryption/decryption, cold-wallet ASCII Armor, auto Hybrid PQC keygen/migrate, PQGuard live defense) and an optional local Ollama (`127.0.0.1:11434`) intent bridge that never sees passwords, keys, or file contents — bound strictly to `127.0.0.1` with ephemeral per-session CSRF token and strict CSP.
 - **Hybrid Post-Quantum Public-Key Encryption:** `X25519` + `ML-KEM-768` *(NIST FIPS 203)* + `HKDF-SHA-256` + `AES-256-GCM` with short out-of-band key fingerprints (`XXXX-XXXX-XXXX`).
 - **Quantum-Resistant Password Suite:** `Argon2id` (64 MiB Standard / 256 MiB Paranoid) + `AES-256-GCM`.
 - **Crypto-Agile In-RAM Migration (`migrate`):** Upgrade existing vaults between suites or keys purely in RAM — plaintext never touches disk.
@@ -18,7 +19,6 @@ PQVault is designed to protect sensitive data against long-term **"Harvest Now, 
 - **Encrypt Anything:** Single files (photos, PDFs, backups), entire project directories (recursively archived with path-traversal protection), and cold-wallet seed phrases.
 - **Zero Metadata Leakage:** Original filenames and directory names are encrypted *inside* the ciphertext, never stored in plaintext headers.
 - **Cold-Wallet ASCII Armor:** Printable `-----BEGIN PQVAULT ENCRYPTED DATA-----` output and diskless decryption with automatic RAM wiping (`zeroize`).
-- **Offline Interactive Assistant (`pqvault chat`):** 100% local, zero-network Turkish & English natural command interface.
 
 ---
 
@@ -48,7 +48,10 @@ cargo run -- migrate ./old.pqv -o ./upgraded.pqv --to-recipient alice.pqpub
 cargo run -- guard check --key alice.pqkey
 cargo run -- guard scan-email ./suspicious.eml
 
-# Launch the 100% offline TR/EN assistant
+# Launch the 100% offline drag-and-drop & chat UI on http://127.0.0.1:7878
+cargo run -- ui
+
+# Or launch the terminal TR/EN assistant
 cargo run -- chat
 ```
 
@@ -73,8 +76,9 @@ pqvault/
 
 - **v0.1 (Done):** Cargo Workspace, `.pqv` crypto-agile envelope, `Argon2id + AES-256-GCM`, file/folder/cold-wallet armor, `inspect`, offline `chat`.
 - **v0.2 (Done):** Hybrid Post-Quantum public-key suite (`X25519 + ML-KEM-768`, NIST FIPS 203), key fingerprints (`XXXX-XXXX-XXXX`), and one-command in-RAM `migrate`.
-- **v0.3 (Current):** `pq-guard` — offline pre-flight host & key hygiene check + `.eml` phishing/spoofing analyzer.
-- **v0.4:** Drag-and-drop + chat desktop app (Tauri) powered by the exact same Rust core.
+- **v0.3 (Done):** `pq-guard` — offline pre-flight host & key hygiene check + `.eml` phishing/spoofing analyzer.
+- **v0.4 (Current):** Embedded 100% offline `127.0.0.1` drag-and-drop + chat UI (`pqvault ui`) powered by the exact same single Rust binary.
+- **v0.5 (Planned):** `Ed25519 + ML-DSA-65` (NIST FIPS 204) hybrid digital signatures & Shamir Secret Sharing (M-of-N cold-wallet splits).
 
 ---
 
