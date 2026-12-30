@@ -145,6 +145,8 @@ pub struct RestoreOptions {
     pub overwrite: bool,
     /// Allow a restored top-level name starting with `.` (such as `.env`).
     pub allow_hidden: bool,
+    /// Unpack folders beyond the default [`archive::UnpackLimits`].
+    pub allow_large: bool,
 }
 
 fn write_restored_vault(
@@ -181,7 +183,12 @@ fn write_restored_vault(
                 }
                 _ => e.into(),
             })?;
-            if let Err(e) = archive::unpack_directory(&vault.data, &restored_path) {
+            let limits = if options.allow_large {
+                archive::UnpackLimits::UNLIMITED
+            } else {
+                archive::UnpackLimits::default()
+            };
+            if let Err(e) = archive::unpack_directory_with(&vault.data, &restored_path, limits) {
                 // Only removes the directory created just above.
                 let _ = fs::remove_dir_all(&restored_path);
                 return Err(e);

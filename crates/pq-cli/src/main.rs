@@ -74,6 +74,9 @@ enum Commands {
         /// Allow restoring an item whose name starts with a dot, such as `.env`
         #[arg(long)]
         allow_hidden: bool,
+        /// Restore a folder larger than 4 GiB or 500,000 entries (only for vaults you trust)
+        #[arg(long)]
+        allow_large: bool,
     },
 
     /// Encrypt a cold-wallet seed phrase or secret note into printable ASCII Armor
@@ -329,10 +332,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             identity,
             force,
             allow_hidden,
+            allow_large,
         } => {
             let options = RestoreOptions {
                 overwrite: force,
                 allow_hidden,
+                allow_large,
             };
             let report = inspect_file(&input)?;
             match report.header.suite {

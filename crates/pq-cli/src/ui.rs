@@ -1075,7 +1075,7 @@ mod tests {
         let pk_json = kp["public_key_json"].as_str().unwrap();
         let sk_json = kp["secret_key_json"].as_str().unwrap();
         let fp = kp["fingerprint"].as_str().unwrap();
-        assert_eq!(fp.len(), 14);
+        assert_eq!(fp.len(), 39);
 
         let enc_req = serde_json::json!({
             "filename": "wallet_backup.txt",

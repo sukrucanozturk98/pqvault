@@ -34,6 +34,7 @@ fn restore(
 const FORCE: Option<RestoreOptions> = Some(RestoreOptions {
     overwrite: true,
     allow_hidden: false,
+    allow_large: false,
 });
 
 #[test]
@@ -62,6 +63,7 @@ fn test_hidden_names_need_opt_in() {
     let allow = Some(RestoreOptions {
         overwrite: false,
         allow_hidden: true,
+        allow_large: false,
     });
     restore(dir.path(), ".env", PayloadKind::File, b"x", allow).unwrap();
     assert!(dir.path().join("out/.env").exists());

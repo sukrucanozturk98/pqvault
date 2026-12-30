@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use pq_crypto::archive::UnpackLimits;
 use pq_crypto::format::parse_envelope;
 use pq_crypto::{
     EncryptOptions, KdfProfile, PayloadKind, VaultError, archive, decrypt_with_password,
@@ -106,16 +107,20 @@ fn test_symlinks_in_folder_need_opt_in() {
 
 /// Builds a one-entry archive. Sparse maps are only written by `tar` itself on Linux.
 fn archive_with(entry_type: tar::EntryType) -> Vec<u8> {
+    archive_with_hole(entry_type, 4)
+}
+
+fn archive_with_hole(entry_type: tar::EntryType, hole: u64) -> Vec<u8> {
     let mut header = tar::Header::new_gnu();
     header.set_entry_type(entry_type);
     header.set_path("disk.img").unwrap();
     header.set_mode(0o644);
     header.set_size(4);
     if entry_type.is_gnu_sparse() {
-        // 8 bytes long: a 4-byte hole, then "DATA".
+        // A hole, then "DATA".
         let gnu = header.as_gnu_mut().unwrap();
-        gnu.set_real_size(8);
-        gnu.sparse[0].set_offset(4);
+        gnu.set_real_size(hole + 4);
+        gnu.sparse[0].set_offset(hole);
         gnu.sparse[0].set_length(4);
     }
     header.set_cksum();
@@ -161,4 +166,61 @@ fn test_file_with_holes_round_trips_as_regular_entry() {
     let out = dir.path().join("out");
     archive::unpack_directory(&packed, &out).unwrap();
     assert_eq!(fs::metadata(out.join("disk.img")).unwrap().len(), 1 << 20);
+}
+
+#[test]
+fn test_decompression_bomb_is_stopped() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("zeros"), vec![0u8; 4 << 20]).unwrap();
+    let packed = archive::pack_directory(&src).unwrap();
+    assert!(packed.len() < 64 * 1024);
+
+    let limit = |max_bytes, max_entries| UnpackLimits {
+        max_bytes,
+        max_entries,
+    };
+    let unpack = |name: &str, limits| {
+        archive::unpack_directory_with(&packed, &dir.path().join(name), limits)
+    };
+    for limits in [limit(1 << 20, 100), limit(1 << 30, 1)] {
+        let result = unpack("bomb", limits);
+        assert!(matches!(result, Err(VaultError::ArchiveTooLarge(_))));
+    }
+    unpack("ok", limit(5 << 20, 2)).unwrap();
+}
+
+#[test]
+fn test_many_small_headers_count_towards_the_size_limit() {
+    // Skipped entry types write nothing, but still cost decompression work.
+    let dir = tempdir().unwrap();
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for _ in 0..1000 {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Fifo);
+        header.set_path("f").unwrap();
+        header.set_size(0);
+        header.set_cksum();
+        builder.append(&header, &b""[..]).unwrap();
+    }
+    let packed = builder.into_inner().unwrap().finish().unwrap();
+    let limits = UnpackLimits {
+        max_bytes: 100 * 512,
+        max_entries: u64::MAX,
+    };
+    let result = archive::unpack_directory_with(&packed, dir.path(), limits);
+    assert!(matches!(result, Err(VaultError::ArchiveTooLarge(_))));
+}
+
+#[test]
+fn test_sparse_entry_cannot_claim_huge_size() {
+    let dir = tempdir().unwrap();
+    let huge = archive_with_hole(tar::EntryType::GNUSparse, 1 << 40);
+    let result = archive::unpack_directory(&huge, dir.path());
+    assert!(matches!(result, Err(VaultError::ArchiveTooLarge(_))));
+    assert!(!dir.path().join("disk.img").exists());
 }

@@ -30,6 +30,16 @@ use crate::wipe::to_secret_json;
 
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
+/// ML-KEM-768 sizes and modulus (FIPS 203).
+const MLKEM_EK_LEN: usize = 1184;
+const MLKEM_EK_COEFFS_LEN: usize = 1152;
+const MLKEM_DK_LEN: usize = 2400;
+const MLKEM_Q: u16 = 3329;
+type SecretX25519 = Zeroizing<[u8; KEY_LEN]>;
+type SecretMlKem = Zeroizing<Vec<u8>>;
+
+/// 128 bits. Finding another key with the same fingerprint takes about 2^128 attempts.
+const FINGERPRINT_BYTES: usize = 16;
 const HKDF_DOMAIN: &[u8] = b"pqvault-v1-x25519-mlkem768-aes256gcm";
 
 /// Shareable hybrid Post-Quantum public key (`X25519` + `ML-KEM-768`).
@@ -61,22 +71,55 @@ pub struct HybridSecretKey {
 }
 
 impl HybridPublicKey {
-    /// Computes a short, human-verifiable out-of-band fingerprint (`XXXX-XXXX-XXXX`)
-    /// so two parties can confirm they have the authentic public key.
+    /// Computes the 128-bit fingerprint, shown as eight groups of four hex digits, so two
+    /// people can confirm over another channel that they have the authentic public key.
+    ///
+    /// v0.4 showed only the first three groups (48 bits), which could be forged.
     pub fn fingerprint(&self) -> Result<String> {
         let (x_bytes, ml_bytes) = self.decode_raw()?;
         let mut hasher = Sha256::new();
         hasher.update(b"pqvault-pk-v1");
         hasher.update(x_bytes);
         hasher.update(&ml_bytes);
-        let digest = hasher.finalize();
-        let hex_str = hex::encode_upper(&digest[..6]);
-        Ok(format!(
-            "{}-{}-{}",
-            &hex_str[0..4],
-            &hex_str[4..8],
-            &hex_str[8..12]
-        ))
+        let groups: Vec<String> = hasher.finalize()[..FINGERPRINT_BYTES]
+            .chunks(2)
+            .map(hex::encode_upper)
+            .collect();
+        Ok(groups.join("-"))
+    }
+
+    /// Checks the key before use: format version, suite, a usable X25519 point, and the
+    /// ML-KEM-768 encapsulation key checks from FIPS 203 section 7.2.
+    pub fn validate(&self) -> Result<()> {
+        check_version_and_suite(self.version, self.suite)?;
+        let (x_bytes, ml_bytes) = self.decode_raw()?;
+
+        // Low-order points give the same shared secret for every private key.
+        let probe = StaticSecret::from([1u8; 32]);
+        if !probe
+            .diffie_hellman(&X25519PublicKey::from(x_bytes))
+            .was_contributory()
+        {
+            return Err(VaultError::InvalidKey("weak X25519 public key".into()));
+        }
+
+        if ml_bytes.len() != MLKEM_EK_LEN {
+            return Err(VaultError::InvalidKey(format!(
+                "ML-KEM-768 public key must be {MLKEM_EK_LEN} bytes, got {}",
+                ml_bytes.len()
+            )));
+        }
+        // Two 12-bit coefficients are packed into every three bytes.
+        let in_range = ml_bytes[..MLKEM_EK_COEFFS_LEN].chunks_exact(3).all(|c| {
+            let (b0, b1, b2) = (u16::from(c[0]), u16::from(c[1]), u16::from(c[2]));
+            (b0 | (b1 & 0x0F) << 8) < MLKEM_Q && (b1 >> 4 | b2 << 4) < MLKEM_Q
+        });
+        if !in_range {
+            return Err(VaultError::InvalidKey(
+                "ML-KEM-768 public key has out-of-range coefficients".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn decode_raw(&self) -> Result<([u8; 32], Vec<u8>)> {
@@ -108,9 +151,7 @@ impl HybridPublicKey {
         let data = fs::read_to_string(path)?;
         let pk: Self = serde_json::from_str(&data)
             .map_err(|e| VaultError::InvalidFormat(format!("invalid .pqpub file: {e}")))?;
-        if pk.suite != SuiteId::X25519MlKem768Aes256Gcm {
-            return Err(VaultError::UnsupportedSuite(pk.suite.to_string()));
-        }
+        pk.validate()?;
         Ok(pk)
     }
 }
@@ -118,6 +159,46 @@ impl HybridPublicKey {
 impl HybridSecretKey {
     pub fn fingerprint(&self) -> Result<String> {
         self.public_key.fingerprint()
+    }
+
+    /// Decodes the X25519 and ML-KEM-768 secrets into buffers that are wiped on drop.
+    fn decode_secrets(&self) -> Result<(SecretX25519, SecretMlKem)> {
+        let decode = |value: &str, name: &str, len: usize| {
+            let bytes = Zeroizing::new(BASE64.decode(value).map_err(|e| {
+                VaultError::InvalidKey(format!("{name} secret key is not Base64: {e}"))
+            })?);
+            if bytes.len() != len {
+                return Err(VaultError::InvalidKey(format!(
+                    "{name} secret key must be {len} bytes, got {}",
+                    bytes.len()
+                )));
+            }
+            Ok(bytes)
+        };
+        let x_vec = decode(&self.x25519_sk_b64, "X25519", KEY_LEN)?;
+        let ml_vec = decode(&self.mlkem768_dk_b64, "ML-KEM-768", MLKEM_DK_LEN)?;
+        let mut x_arr = Zeroizing::new([0u8; KEY_LEN]);
+        x_arr.copy_from_slice(&x_vec);
+        Ok((x_arr, ml_vec))
+    }
+
+    /// Checks the embedded public key and that it really belongs to these secrets, so a
+    /// swapped public key cannot show a fingerprint for a key the owner does not hold.
+    pub fn validate(&self) -> Result<()> {
+        check_version_and_suite(self.version, self.suite)?;
+        self.public_key.validate()?;
+
+        let (x_sk, ml_dk) = self.decode_secrets()?;
+        let (x_pk, ml_ek) = self.public_key.decode_raw()?;
+        let derived_x_pk = X25519PublicKey::from(&StaticSecret::from(*x_sk));
+        // FIPS 203: dk = dk_pke || ek || H(ek) || z
+        let embedded_ek = &ml_dk[MLKEM_EK_COEFFS_LEN..MLKEM_EK_COEFFS_LEN + MLKEM_EK_LEN];
+        if *derived_x_pk.as_bytes() != x_pk || embedded_ek != ml_ek.as_slice() {
+            return Err(VaultError::InvalidKey(
+                "public key does not match the secret key".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Serializes to the `.pqkey` JSON format, in a string that is wiped on drop.
@@ -135,11 +216,19 @@ impl HybridSecretKey {
         let data = Zeroizing::new(fs::read_to_string(path)?);
         let sk: Self = serde_json::from_str(&data)
             .map_err(|e| VaultError::InvalidFormat(format!("invalid .pqkey file: {e}")))?;
-        if sk.suite != SuiteId::X25519MlKem768Aes256Gcm {
-            return Err(VaultError::UnsupportedSuite(sk.suite.to_string()));
-        }
+        sk.validate()?;
         Ok(sk)
     }
+}
+
+fn check_version_and_suite(version: u16, suite: SuiteId) -> Result<()> {
+    if version != FORMAT_VERSION {
+        return Err(VaultError::UnsupportedVersion(version));
+    }
+    if suite != SuiteId::X25519MlKem768Aes256Gcm {
+        return Err(VaultError::UnsupportedSuite(suite.to_string()));
+    }
+    Ok(())
 }
 
 /// Saves both halves of a keypair, or neither. Never overwrites an existing key file.
@@ -224,6 +313,7 @@ pub fn encrypt_with_public_key(
     kind: PayloadKind,
     recipient_pk: &HybridPublicKey,
 ) -> Result<Vec<u8>> {
+    recipient_pk.validate()?;
     let (recipient_x_bytes, recipient_ml_bytes) = recipient_pk.decode_raw()?;
     let recipient_x_pk = X25519PublicKey::from(recipient_x_bytes);
 
@@ -336,28 +426,9 @@ pub fn decrypt_with_secret_key(
     let ml_ct = Ciphertext::<MlKem768>::try_from(ml_ct_vec.as_slice())
         .map_err(|_| VaultError::InvalidFormat("invalid ml-kem-768 ciphertext length".into()))?;
 
-    // Decode recipient secret keys (wrapped in Zeroizing)
-    let x_sk_vec = Zeroizing::new(
-        BASE64
-            .decode(secret_key.x25519_sk_b64.as_bytes())
-            .map_err(|e| VaultError::InvalidFormat(format!("invalid x25519 secret key: {e}")))?,
-    );
-    let mut x_sk_arr = Zeroizing::new([0u8; 32]);
-    if x_sk_vec.len() != x_sk_arr.len() {
-        return Err(VaultError::InvalidFormat(
-            "x25519 secret key must be 32 bytes".into(),
-        ));
-    }
-    x_sk_arr.copy_from_slice(&x_sk_vec);
+    secret_key.validate()?;
+    let (x_sk_arr, ml_dk_vec) = secret_key.decode_secrets()?;
     let x_sk = StaticSecret::from(*x_sk_arr);
-
-    let ml_dk_vec = Zeroizing::new(
-        BASE64
-            .decode(secret_key.mlkem768_dk_b64.as_bytes())
-            .map_err(|e| {
-                VaultError::InvalidFormat(format!("invalid ml-kem-768 secret key: {e}"))
-            })?,
-    );
     // Borrowed, so no unwiped copy of the key is made.
     let dk_encoded: &Encoded<DecapsulationKey<MlKem768Params>> =
         ml_dk_vec.as_slice().try_into().map_err(|_| {
@@ -369,6 +440,11 @@ pub fn decrypt_with_secret_key(
 
     // 1. Classical X25519 shared secret
     let ss_x = x_sk.diffie_hellman(&eph_x_pk);
+    if !ss_x.was_contributory() {
+        return Err(VaultError::InvalidFormat(
+            "weak ephemeral X25519 key".into(),
+        ));
+    }
 
     // 2. Post-Quantum ML-KEM-768 decapsulation (implicit rejection on wrong key)
     let mut ss_ml = ml_dk

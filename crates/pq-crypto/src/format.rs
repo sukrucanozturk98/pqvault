@@ -38,7 +38,8 @@ pub struct Argon2HeaderParams {
 /// Hybrid X25519 + ML-KEM-768 encapsulation parameters stored in the authenticated header.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HybridHeaderParams {
-    /// Short human-verifiable fingerprint of the intended recipient's public key (e.g. `A7F2-91C4-E08B`).
+    /// Fingerprint of the intended recipient's public key. Vaults from v0.4 carry only its
+    /// first three groups. Informational: decryption does not rely on it.
     pub recipient_fingerprint: String,
     /// Ephemeral X25519 public key (32 bytes, Base64).
     pub eph_x25519_pk_b64: String,
@@ -138,6 +139,18 @@ pub fn parse_envelope(data: &[u8]) -> Result<(VaultHeader, &[u8], &[u8])> {
 
     if header.version != FORMAT_VERSION {
         return Err(VaultError::UnsupportedVersion(header.version));
+    }
+
+    // Shown to users before anything is authenticated, so keep control characters out.
+    if let Some(hybrid) = &header.hybrid
+        && !hybrid
+            .recipient_fingerprint
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() || b == b'-')
+    {
+        return Err(VaultError::InvalidFormat(
+            "malformed recipient fingerprint".into(),
+        ));
     }
 
     let aad = &data[..header_end];

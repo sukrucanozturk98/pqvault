@@ -581,7 +581,8 @@ window.addEventListener("beforeunload", e => {
 function updateSessionKeyPill() {
   const el = document.getElementById("session-key-pill");
   if (sessionKeypair) {
-    el.textContent = `PQC Key: ${sessionKeypair.fingerprint}`;
+    el.textContent = `PQC Key: ${sessionKeypair.fingerprint.slice(0, 9)}…`;
+    el.title = sessionKeypair.fingerprint;
     el.classList.remove("hidden");
   } else {
     el.classList.add("hidden");

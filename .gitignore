@@ -3,3 +3,6 @@
 *.pqv
 *.pqkey
 .DS_Store
+
+# Throwaway key and vaults that check compatibility with older versions.
+!crates/pq-crypto/tests/fixtures/**

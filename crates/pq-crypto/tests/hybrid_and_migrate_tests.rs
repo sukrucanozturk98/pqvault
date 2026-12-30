@@ -21,7 +21,7 @@ fn test_hybrid_keygen_save_load_and_fingerprint() {
     let dir = tempdir().unwrap();
     let (sk, pk) = generate_hybrid_keypair();
     let fp = pk.fingerprint().unwrap();
-    assert_eq!(fp.len(), 14); // XXXX-XXXX-XXXX
+    assert_eq!(fp.len(), 39); // eight groups: XXXX-XXXX-...-XXXX
     assert_eq!(fp, sk.fingerprint().unwrap());
 
     let sk_path = dir.path().join("alice.pqkey");

@@ -1,5 +1,6 @@
+use std::cell::Cell;
 use std::fs;
-use std::io::Cursor;
+use std::io::{self, Cursor, Read};
 use std::path::{Component, Path};
 
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
@@ -8,6 +9,55 @@ use zeroize::Zeroizing;
 
 use crate::error::{Result, VaultError};
 use crate::wipe::WipingBuffer;
+
+/// Caps on what unpacking may produce, so a small vault cannot fill the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnpackLimits {
+    /// Total size of all files, and of the decompressed archive stream.
+    pub max_bytes: u64,
+    /// Number of files and folders.
+    pub max_entries: u64,
+}
+
+impl UnpackLimits {
+    pub const UNLIMITED: Self = Self {
+        max_bytes: u64::MAX,
+        max_entries: u64::MAX,
+    };
+}
+
+impl Default for UnpackLimits {
+    /// 4 GiB and 500,000 entries.
+    fn default() -> Self {
+        Self {
+            max_bytes: 4 << 30,
+            max_entries: 500_000,
+        }
+    }
+}
+
+/// Fails once more than `remaining` bytes have been produced, and records that it did.
+struct LimitedReader<'a, R> {
+    inner: R,
+    remaining: u64,
+    exceeded: &'a Cell<bool>,
+}
+
+impl<R: Read> Read for LimitedReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        match self.remaining.checked_sub(n as u64) {
+            Some(rest) => {
+                self.remaining = rest;
+                Ok(n)
+            }
+            None => {
+                self.exceeded.set(true);
+                Err(io::Error::other("archive size limit exceeded"))
+            }
+        }
+    }
+}
 
 /// Packs a directory recursively into a compressed `.tar.gz` byte buffer.
 ///
@@ -54,15 +104,63 @@ fn reject_symlinks(dir: &Path) -> Result<()> {
 ///
 /// Rejects path traversal (`..`, absolute paths, Windows prefixes) and symlinks/hardlinks
 /// so maliciously modified archives can never write outside `dest_dir`.
+/// Applies the default [`UnpackLimits`].
 pub fn unpack_directory(tar_gz_bytes: &[u8], dest_dir: &Path) -> Result<()> {
+    unpack_directory_with(tar_gz_bytes, dest_dir, UnpackLimits::default())
+}
+
+/// Like [`unpack_directory`], with explicit limits.
+pub fn unpack_directory_with(
+    tar_gz_bytes: &[u8],
+    dest_dir: &Path,
+    limits: UnpackLimits,
+) -> Result<()> {
+    let exceeded = Cell::new(false);
+    let result = unpack_entries(tar_gz_bytes, dest_dir, limits, &exceeded);
+    if exceeded.get() {
+        return Err(too_many_bytes(limits));
+    }
+    result
+}
+
+fn too_many_bytes(limits: UnpackLimits) -> VaultError {
+    VaultError::ArchiveTooLarge(format!("{} MiB", limits.max_bytes >> 20))
+}
+
+fn unpack_entries(
+    tar_gz_bytes: &[u8],
+    dest_dir: &Path,
+    limits: UnpackLimits,
+    exceeded: &Cell<bool>,
+) -> Result<()> {
     fs::create_dir_all(dest_dir)?;
 
-    let decoder = GzDecoder::new(Cursor::new(tar_gz_bytes));
+    let decoder = LimitedReader {
+        inner: GzDecoder::new(Cursor::new(tar_gz_bytes)),
+        remaining: limits.max_bytes,
+        exceeded,
+    };
+    // Counted separately from the stream: a sparse entry can claim a huge size while
+    // carrying almost no data.
+    let mut file_bytes = 0u64;
+    let mut entries = 0u64;
     let mut archive = Archive::new(decoder);
 
     for entry_res in archive.entries()? {
         let mut entry = entry_res?;
         let entry_type = entry.header().entry_type();
+
+        entries += 1;
+        if entries > limits.max_entries {
+            return Err(VaultError::ArchiveTooLarge(format!(
+                "{} entries",
+                limits.max_entries
+            )));
+        }
+        file_bytes = file_bytes.saturating_add(entry.size());
+        if file_bytes > limits.max_bytes {
+            return Err(too_many_bytes(limits));
+        }
 
         // Disallow symlinks and hardlinks to prevent symlink-escape attacks.
         if entry_type == EntryType::Symlink || entry_type == EntryType::Link {

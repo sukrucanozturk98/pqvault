@@ -47,7 +47,7 @@ Readers must reject `m_cost_kib > 1048576`, `t_cost > 10`, or `p_cost > 4` befor
   "suite": "x25519-mlkem768-aes256gcm",
   "payload_kind": "file",
   "hybrid": {
-    "recipient_fingerprint": "1D9A-1059-104C",
+    "recipient_fingerprint": "1D9A-1059-104C-93B0-5E27-C8F1-0A6D-B442",
     "eph_x25519_pk_b64": "<32-byte ephemeral X25519 public key, Base64>",
     "mlkem768_ct_b64": "<1088-byte ML-KEM-768 ciphertext, Base64>"
   },
@@ -58,6 +58,9 @@ Readers must reject `m_cost_kib > 1048576`, `t_cost > 10`, or `p_cost > 4` befor
   - `IKM = ss_x25519 (32 B) || ss_mlkem768 (32 B)`
   - `info = "pqvault-v1-x25519-mlkem768-aes256gcm" || eph_x25519_pk || recipient_x25519_pk || SHA256(mlkem768_ct)`
   - Output: 32-byte `AES-256-GCM` key.
+
+- **Key Fingerprint**: the first 16 bytes of `SHA256("pqvault-pk-v1" || x25519_pk || mlkem768_ek)` in uppercase hex, in eight groups of four joined by `-`. v0.4 used only the first three groups, so older fingerprints are a prefix of the current ones. `recipient_fingerprint` is informational; readers must accept both lengths and reject anything other than hex digits and `-`.
+- **Key Validation**: before use, public keys must have a contributory (not low-order) X25519 point and an ML-KEM-768 key of 1184 bytes whose coefficients are all below 3329 (FIPS 203, section 7.2). Secret keys must match their embedded public key. Readers must also reject a low-order `eph_x25519_pk`.
 
 ---
 
@@ -72,7 +75,7 @@ Once decrypted, the plaintext has the following layout (hiding the original file
 +--------------------+-----------------------+--------------------+
 ```
 
-- When `payload_kind == "directory"`, `RAW_DATA` is a gzip-compressed POSIX tar archive.
+- When `payload_kind == "directory"`, `RAW_DATA` is a gzip-compressed POSIX tar archive. Readers should cap the unpacked size and entry count (PQVault defaults: 4 GiB and 500,000).
 - When `payload_kind == "secret_text"`, `RAW_DATA` is raw UTF-8 bytes and `name` is `""`.
 
 ---

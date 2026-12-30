@@ -36,6 +36,12 @@ pub enum VaultError {
     #[error("folder contains a symbolic link, which would pull in data from elsewhere: {0}")]
     SymlinkInSource(String),
 
+    #[error("invalid key: {0}")]
+    InvalidKey(String),
+
+    #[error("folder is unusually large or a decompression bomb: more than {0}")]
+    ArchiveTooLarge(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
