@@ -284,7 +284,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let fp = pk.fingerprint()?;
             println!("Generated Hybrid Post-Quantum Keypair (X25519 + ML-KEM-768):");
             println!("  Public Key  (shareable) : {}", pk_path.display());
-            println!("  Secret Key  (KEEP SAFE) : {} (0600)", sk_path.display());
+            println!("  Secret Key  (KEEP SAFE) : {}", sk_path.display());
             println!("  Key Fingerprint         : {fp}");
         }
 
