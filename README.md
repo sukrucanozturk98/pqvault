@@ -7,6 +7,8 @@ Encrypt files and folders on your own computer, with a password or a post-quantu
 
 [Türkçe özet](#türkçe)
 
+![Encrypting a PDF with a new post-quantum key in the local web page, saving the key, then opening the encrypted file again](docs/demo.gif)
+
 > [!WARNING]
 > **Experimental. Not independently audited.** The file format may still change. Do not make PQVault the only protection, or the only copy, of anything you cannot afford to lose. That includes wallet seed phrases. If you need a mature tool today, use [age](https://github.com/FiloSottile/age).
 
@@ -135,6 +137,8 @@ Planned: prebuilt downloads, password-protected key files, and signatures (Ed255
 ## Türkçe
 
 PQVault, dosya ve klasörlerini kendi bilgisayarında parolayla veya kuantum sonrası anahtar çiftiyle şifreler. Komut satırından ya da Türkçe yerel web sayfasından kullanılır.
+
+![Yerel web sayfasında bir PDF'i yeni bir kuantum sonrası anahtarla şifreleme, anahtarı kaydetme ve dosyayı yeniden açma](docs/demo-tr.gif)
 
 > [!WARNING]
 > **Deneyseldir, bağımsız denetimden geçmemiştir.** Kaybetmeyi göze alamayacağın verilerin, özellikle cüzdan kurtarma kelimelerinin, tek koruması veya tek kopyası olarak kullanma.
