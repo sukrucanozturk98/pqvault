@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 const INDEX_HTML_TEMPLATE: &str = include_str!("../assets/index.html");
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_BODY_BYTES: usize = 64 * 1024 * 1024; // 64 MiB cap
+/// The page accepts files up to 64 MiB, which Base64 makes a third larger.
+const MAX_BODY_BYTES: usize = 90 * 1024 * 1024;
 
 /// Starts the 100% local (`127.0.0.1`) PQVault web UI with an ephemeral per-session CSRF token.
 ///
@@ -177,7 +178,7 @@ fn handle_connection(
         return write_json(
             &mut stream,
             413,
-            r#"{"error":"payload exceeds 64 MiB limit"}"#,
+            r#"{"error":"file is larger than 64 MiB"}"#,
         );
     }
 
@@ -731,7 +732,7 @@ fn try_ollama_plan(model: &str, req: &AssistantPlanReq) -> Option<AssistantPlanR
     let _ = stream.set_read_timeout(Some(Duration::from_secs(12)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
-    let lang = req.lang.as_deref().unwrap_or("tr");
+    let lang = req.lang.as_deref().unwrap_or("en");
     let attached = req.attached_filename.is_some();
     let has_key = req.has_session_key.unwrap_or(false);
 
@@ -807,7 +808,7 @@ fn plan_assistant_turn(
         .message
         .contains("-----BEGIN PQVAULT ENCRYPTED DATA-----")
     {
-        let is_en = req.lang.as_deref() == Some("en");
+        let is_en = req.lang.as_deref() != Some("tr");
         return AssistantPlanResp {
             action: "cold_wallet_decrypt".into(),
             reply: if is_en {
@@ -826,24 +827,63 @@ fn plan_assistant_turn(
     ask_model(req).unwrap_or(local)
 }
 
+pub(crate) const LOST_ACCESS_EN: &str = "PQVault has no way to recover a lost key or password, and a new key cannot open your old files. What you can try:\n• Lost key file: look for files ending in `.pqkey` in your Downloads folder, backups and USB sticks.\n• Forgotten password: try the ones you may have used. There is no limit on attempts.\n• If you still have the original file, lock it again with a new key or password.\nKeep the locked file in case you find the key later.";
+
+/// Whether a lowercased message is about a lost key or a forgotten password.
+pub(crate) fn asks_about_lost_access(lower: &str) -> bool {
+    let lost = [
+        "lost",
+        "lose",
+        "forgot",
+        "forget",
+        "can't find",
+        "cannot find",
+        "missing",
+        "deleted",
+        "kaybet",
+        "kaybol",
+        "unuttu",
+        "sildim",
+        "bulamıyorum",
+        "bulamiyorum",
+    ];
+    let secret = [
+        "key",
+        "password",
+        "passphrase",
+        "anahtar",
+        "parola",
+        "şifre",
+        "sifre",
+    ];
+    let without_files = lower.replace("şifreli", "").replace("sifreli", "");
+    lost.iter().any(|w| lower.contains(w)) && secret.iter().any(|w| without_files.contains(w))
+}
+
 /// Deterministic, zero-dependency, 100% offline Turkish & English natural intent router.
 fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
     let lower = req.message.to_lowercase();
-    let is_en = req.lang.as_deref() == Some("en");
+    let is_en = req.lang.as_deref() != Some("tr");
     let attached_lower = req
         .attached_filename
         .as_deref()
         .unwrap_or("")
         .to_lowercase();
 
-    let wants_decrypt = lower.contains("çöz")
-        || lower.contains("coz")
-        || lower.contains("aç")
-        || lower.contains("ac ")
-        || lower == "ac"
-        || lower.contains("decrypt")
-        || lower.contains("unlock")
-        || lower.contains("open");
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).collect();
+
+    // 0. Must come first: offering a new key here would suggest that it can open the old files.
+    if asks_about_lost_access(&lower) {
+        return AssistantPlanResp {
+            action: "lost_access".into(),
+            reply: if is_en {
+                LOST_ACCESS_EN.into()
+            } else {
+                "PQVault kaybolan bir anahtarı veya parolayı geri getiremez, yeni bir anahtar da eski dosyalarını açmaz. Şunları deneyebilirsin:\n• Anahtar dosyan kaybolduysa: İndirilenler klasöründe, yedeklerinde ve USB belleklerinde `.pqkey` ile biten dosyaları ara.\n• Parolanı unuttuysan: kullanmış olabileceğin parolaları dene. Deneme sınırı yok.\n• Asıl dosya hâlâ sendeyse onu yeni bir anahtar veya parolayla tekrar kilitle.\nAnahtarı sonra bulabilirsin, bu yüzden kilitli dosyayı silme.".into()
+            },
+            engine: "local".into(),
+        };
+    }
 
     let wants_encrypt = lower.contains("şifrele")
         || lower.contains("sifrele")
@@ -855,7 +895,25 @@ fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
         || lower.contains("muhurle")
         || lower.contains("encrypt")
         || lower.contains("lock")
-        || lower.contains("seal");
+        || lower.contains("seal")
+        || lower.contains("hide")
+        || lower.contains("protect")
+        || lower.contains("secure my")
+        || lower.contains("secure a")
+        || lower.contains("secure the")
+        || lower.contains("password on")
+        || lower.contains("parola koy")
+        || lower.contains("şifre koy")
+        || lower.contains("sifre koy");
+
+    let wants_decrypt = lower.contains("çöz")
+        || lower.contains("coz")
+        || lower.contains("aç")
+        || words.contains(&"ac")
+        || (words.contains(&"pqv") && !wants_encrypt)
+        || lower.contains("decrypt")
+        || lower.contains("unlock")
+        || lower.contains("open");
 
     let wants_pqc = lower.contains("kuantum")
         || lower.contains("quantum")
@@ -877,7 +935,8 @@ fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
         || lower.contains("seed")
         || lower.contains("kelime")
         || lower.contains("kurtarma")
-        || lower.contains("not")
+        || (!is_en && lower.contains("not"))
+        || lower.contains("note")
     {
         if wants_decrypt {
             return AssistantPlanResp {
@@ -1073,9 +1132,9 @@ fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
     AssistantPlanResp {
         action: "help".into(),
         reply: if is_en {
-            "I'm PQVault's built-in assistant. Tell me what you need: \"encrypt this with quantum security\", \"protect my cold wallet\", \"unlock my .pqv file\", \"scan my computer\", or \"test a phishing email\".".into()
+            "I'm PQVault's built-in assistant. Tell me what you need: \"lock a file before I upload it to the cloud\", \"protect my cold wallet\", \"unlock my .pqv file\", \"scan my computer\", or \"test a phishing email\".".into()
         } else {
-            "Ben PQVault'un yerleşik asistanıyım. Ne yapmak istediğini yazabilirsin:\n• \"Bu dosyayı kuantum güvenliğiyle şifrele\"\n• \"Soğuk cüzdanımı saklamak istiyorum\"\n• \"Şifreli dosyamı aç\" veya \"yükselt\"\n• \"Bilgisayarımda şüpheli bir şey var mı?\"\n• \"Örnek sahte mail tara\"".into()
+            "Ben PQVault'un yerleşik asistanıyım. Ne yapmak istediğini yazabilirsin:\n• \"Buluta koymadan önce dosyamı kilitle\"\n• \"Soğuk cüzdanımı saklamak istiyorum\"\n• \"Şifreli dosyamı aç\" veya \"yükselt\"\n• \"Bilgisayarımda şüpheli bir şey var mı?\"\n• \"Örnek sahte mail tara\"".into()
         },
         engine: "local".into(),
     }
@@ -1146,6 +1205,23 @@ mod tests {
             ("I want to protect my cold wallet", "cold_wallet_encrypt"),
             ("Scan my computer", "guard_host"),
             ("scan email", "guard_email"),
+            ("lock my file", "encrypt_choose"),
+            ("hide my photos", "encrypt_choose"),
+            (
+                "protect a file before uploading to google drive",
+                "encrypt_choose",
+            ),
+            ("put a password on this pdf", "encrypt_password"),
+            ("encrypt a folder", "encrypt_choose"),
+            ("i want to secure my documents", "encrypt_choose"),
+            ("encrypt a file on my mac please", "encrypt_choose"),
+            ("open my file", "decrypt"),
+            ("i can not open my file", "decrypt"),
+            ("i have a pqv file", "decrypt"),
+            ("i forgot my password", "lost_access"),
+            ("i lost my key", "lost_access"),
+            ("i lost my key, generate a new one", "lost_access"),
+            ("how does pqvault work", "help"),
             ("generate key", "keygen"),
             ("create a new key pair", "keygen"),
             ("encrypt a file on my computer", "encrypt_choose"),
@@ -1155,6 +1231,34 @@ mod tests {
         ] {
             let body = serde_json::json!({
                 "message": message, "attached_filename": null, "has_session_key": false, "lang": "en"
+            });
+            let resp = dispatch_api("/api/assistant/plan", body.to_string().as_bytes(), false);
+            let plan: serde_json::Value = serde_json::from_str(&resp.unwrap()).unwrap();
+            assert_eq!(plan["action"], action, "{message}");
+        }
+    }
+
+    #[test]
+    fn test_turkish_requests_reach_the_right_card() {
+        for (message, action) in [
+            ("Dosya şifrelemek istiyorum", "encrypt_choose"),
+            ("Şifreli .pqv dosyamı açmak istiyorum", "decrypt"),
+            ("Soğuk cüzdanımı saklamak istiyorum", "cold_wallet_encrypt"),
+            ("Bilgisayarımı kontrol et", "guard_host"),
+            ("buluta koymadan önce dosyamı kilitle", "encrypt_choose"),
+            ("fotoğraflarımı gizlemek istiyorum", "encrypt_choose"),
+            ("klasör şifrelemek istiyorum", "encrypt_choose"),
+            ("bu pdf'e parola koy", "encrypt_password"),
+            ("dosyamı aç", "decrypt"),
+            ("şifreyi çöz", "decrypt"),
+            ("pqv dosyam var ne yapacağım", "decrypt"),
+            ("anahtar üret", "keygen"),
+            ("anahtarımı kaybettim", "lost_access"),
+            ("şifremi unuttum", "lost_access"),
+            ("merhaba", "help"),
+        ] {
+            let body = serde_json::json!({
+                "message": message, "attached_filename": null, "has_session_key": false, "lang": "tr"
             });
             let resp = dispatch_api("/api/assistant/plan", body.to_string().as_bytes(), false);
             let plan: serde_json::Value = serde_json::from_str(&resp.unwrap()).unwrap();

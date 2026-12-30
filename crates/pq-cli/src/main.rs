@@ -140,7 +140,7 @@ enum Commands {
         action: GuardCommands,
     },
 
-    /// Start the simple Turkish/English assistant in the terminal
+    /// Start the simple assistant in the terminal (also accepts Turkish commands)
     Chat,
 
     /// Open the drag-and-drop web page on this computer (127.0.0.1 only)
@@ -177,13 +177,13 @@ pub fn prompt_password(prompt: &str) -> io::Result<Zeroizing<String>> {
 }
 
 pub fn prompt_new_password() -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
-    let p1 = prompt_password("Yeni parola (New password): ")?;
+    let p1 = prompt_password("New password: ")?;
     if p1.len() < 8 {
-        return Err("Parola en az 8 karakter olmalidir (Password must be at least 8 chars)".into());
+        return Err("The password must be at least 8 characters".into());
     }
-    let p2 = prompt_password("Parolayi dogrula (Confirm password): ")?;
+    let p2 = prompt_password("Confirm password: ")?;
     if *p1 != *p2 {
-        return Err("Parolalar eslesmiyor (Passwords do not match)".into());
+        return Err("The passwords do not match".into());
     }
     Ok(p1)
 }
@@ -370,9 +370,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(path) = output.as_deref().filter(|_| !force) {
                 ensure_path_is_free(path)?;
             }
-            let secret = Zeroizing::new(rpassword::prompt_password(
-                "Gizli metin / Seed phrase (hidden): ",
-            )?);
+            let secret = Zeroizing::new(rpassword::prompt_password("Secret text (hidden): ")?);
             if secret.is_empty() {
                 return Err("Secret text cannot be empty".into());
             }
@@ -444,7 +442,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             let source_pass = if source_sk.is_none() {
-                Some(prompt_password("Mevcut parola (Current password): ")?)
+                Some(prompt_password("Current password: ")?)
             } else {
                 None
             };

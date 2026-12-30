@@ -1,29 +1,34 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PQVault — Konuşarak Şifrele (Swiss Archival Vault)</title>
+<meta name="color-scheme" content="dark" />
+<title>PQVault</title>
 <style>
   :root {
-    --paper: #FAF9F6;
-    --sheet: #FFFFFF;
-    --archival: #F3F2EE;
-    --ink: #121311;
-    --ink-secondary: #52544F;
-    --ink-muted: #686A64;
-    --rule: #E2E0D8;
-    --rule-strong: #C5C2B8;
-    --vermilion: #B8291E;
-    --vermilion-soft: #FDF2F1;
-    --vermilion-border: #EAC0BC;
-    --forest: #146C43;
-    --forest-bg: #EDF7F1;
-    --forest-border: #BBE2CB;
-    --amber: #8A5200;
-    --amber-bg: #FDF7EA;
-    --amber-border: #E5CFA0;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --paper: #17134A;
+    --sheet: #211C5E;
+    --archival: #2C2672;
+    --ink: #F2F0FF;
+    --ink-secondary: #CFCBF5;
+    --ink-muted: #ABA6DC;
+    --rule: #3B348A;
+    --rule-strong: #6F67CB;
+    --vermilion: #FF9FB4;
+    --vermilion-soft: #4B1C46;
+    --vermilion-border: #93406F;
+    --forest: #8FF0D0;
+    --forest-bg: #1C3F5C;
+    --forest-border: #34748A;
+    --amber: #FFD48A;
+    --amber-bg: #48321F;
+    --amber-border: #8A6432;
+    --deep: #120F3B;
+    --accent: #FF8ACD;
+    --accent-hover: #FFB0DD;
+    --on-accent: #1A0F3A;
+    --sans: Futura, "Century Gothic", "URW Gothic", Ubuntu, "Segoe UI", sans-serif;
     --mono: "SF Mono", "IBM Plex Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
   }
 
@@ -37,7 +42,11 @@
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
   }
-  ::selection { background: var(--ink); color: var(--sheet); }
+  ::selection { background: var(--accent); color: var(--on-accent); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .mode-btn:focus-visible, .inline-btn:focus-visible, .send-btn:focus-visible { outline-color: var(--ink); outline-offset: -4px; }
+  input::placeholder, textarea::placeholder { color: var(--ink-muted); opacity: 1; }
+  button, input, textarea { font-family: var(--sans); }
 
   .top-progress {
     position: fixed; top: 0; left: 0; width: 100%; height: 3px;
@@ -47,7 +56,7 @@
   .top-progress.active { opacity: 1; }
   .top-progress-bar {
     position: absolute; top: 0; left: -35%; width: 35%; height: 100%;
-    background: var(--vermilion);
+    background: var(--accent);
     animation: slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
   @keyframes slide {
@@ -60,7 +69,7 @@
 
   /* Header */
   .topbar {
-    background: var(--sheet);
+    background: var(--deep);
     border-bottom: 1px solid var(--rule);
     padding: 13px 26px;
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -70,7 +79,7 @@
   .brand svg { width: 20px; height: 20px; color: var(--ink); }
   .brand-title { font-size: 17px; font-weight: 700; letter-spacing: -0.025em; }
   .brand-ver {
-    font-family: var(--mono); font-size: 10.5px; color: var(--ink-muted);
+    font-size: 12px; color: var(--ink-muted);
     border-left: 1px solid var(--rule-strong); padding-left: 10px;
   }
 
@@ -78,44 +87,43 @@
   .pill {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 4px 9px; border: 1px solid var(--rule); background: var(--archival);
-    font-family: var(--mono); font-size: 11px; color: var(--ink-secondary); white-space: nowrap;
+    border-radius: 8px; font-size: 12px; color: var(--ink-secondary); white-space: nowrap;
   }
   .pill-forest { background: var(--forest-bg); border-color: var(--forest-border); color: var(--forest); }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--forest); }
 
-  .lang-inline { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11px; padding: 0 4px; }
-  .lang-inline button { border: none; background: transparent; cursor: pointer; font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
+  .lang-inline { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 0 4px; }
+  .lang-inline button { border: none; background: transparent; cursor: pointer; font-size: 12px; color: var(--ink-muted); }
   .lang-inline button.active { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
 
   .btn-ghost {
     border: 1px solid var(--rule-strong); background: var(--sheet); color: var(--ink);
-    padding: 5px 10px; font-family: var(--mono); font-size: 11px; font-weight: 600; cursor: pointer;
+    padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
   }
   .btn-ghost:hover { background: var(--archival); border-color: var(--ink); }
 
   /* Conversation Stage */
-  .stage { flex: 1; overflow-y: auto; padding: 28px 20px 36px; }
+  /* Two overlapping wave sources, as in an interference pattern */
+  .stage {
+    flex: 1; overflow-y: auto; padding: 28px 20px 36px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 560' preserveAspectRatio='xMidYMin slice'%3E%3Cg fill='none' stroke-width='1.4' opacity='.15'%3E%3Ccircle cx='330' cy='330' r='16' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='42' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='68' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='94' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='120' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='146' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='172' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='198' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='224' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='250' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='276' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='302' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='328' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='354' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='380' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='406' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='432' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='458' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='484' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='510' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='536' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='562' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='588' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='614' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='640' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='666' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='692' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='718' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='744' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='770' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='796' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='822' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='848' stroke='%237C8CFF'/%3E%3Ccircle cx='330' cy='330' r='874' stroke='%237C8CFF'/%3E%3Ccircle cx='670' cy='330' r='16' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='42' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='68' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='94' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='120' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='146' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='172' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='198' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='224' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='250' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='276' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='302' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='328' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='354' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='380' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='406' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='432' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='458' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='484' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='510' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='536' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='562' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='588' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='614' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='640' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='666' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='692' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='718' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='744' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='770' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='796' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='822' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='848' stroke='%23FF7AC6'/%3E%3Ccircle cx='670' cy='330' r='874' stroke='%23FF7AC6'/%3E%3C/g%3E%3C/svg%3E") top center / cover no-repeat;
+  }
   .stream { max-width: 740px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 
-  .hero { padding: 18px 0 12px; border-bottom: 1px solid var(--rule); }
-  .hero-kicker {
-    font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
-    text-transform: uppercase; color: var(--vermilion); font-weight: 600;
-  }
-  .hero h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; margin-top: 6px; line-height: 1.25; }
+  .hero { padding: 18px 0 12px; }
+  .hero h1 { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; }
   .hero p { color: var(--ink-secondary); margin-top: 6px; font-size: 14px; }
 
   .starter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
   .starter-card {
     background: var(--sheet); border: 1px solid var(--rule-strong);
-    padding: 14px 16px; text-align: left; cursor: pointer;
+    padding: 20px; border-radius: 16px; text-align: left; cursor: pointer;
     transition: border-color 0.14s ease, background-color 0.14s ease;
     display: flex; flex-direction: column; gap: 4px;
   }
-  .starter-card:hover { border-color: var(--ink); background: var(--archival); }
-  .starter-num { font-family: var(--mono); font-size: 10.5px; color: var(--vermilion); font-weight: 600; }
-  .starter-card strong { font-size: 14px; color: var(--ink); }
-  .starter-card span { font-size: 12.5px; color: var(--ink-secondary); }
+  .starter-card:hover { border-color: var(--accent); background: var(--archival); }
+  .starter-card strong { font-size: 16px; color: var(--ink); }
+  .starter-card span { font-size: 13px; color: var(--ink-secondary); }
 
   /* Chat Turns */
   .turn { display: flex; flex-direction: column; gap: 6px; animation: fadeUp 0.15s ease; }
@@ -124,25 +132,24 @@
   .turn-bot { align-items: flex-start; }
 
   .turn-meta {
-    font-family: var(--mono); font-size: 10.5px; color: var(--ink-muted);
+    font-size: 12px; color: var(--ink-muted);
     display: flex; align-items: center; gap: 8px;
   }
   .bubble-user {
-    background: var(--ink); color: var(--sheet);
+    background: #7C8CFF; color: #0F0B36; border-radius: 16px 16px 4px 16px;
     padding: 10px 15px; max-width: 82%; font-size: 14px;
     white-space: pre-wrap; word-break: break-word;
   }
 
   .bubble-bot {
     background: var(--sheet);
-    border: 1px solid var(--rule);
-    border-left: 3px solid var(--ink);
+    border: 1px solid var(--rule-strong); border-radius: 16px;
     padding: 16px 18px;
     width: 100%;
     display: flex; flex-direction: column; gap: 13px;
   }
-  .bubble-bot.forest { border-left-color: var(--forest); }
-  .bubble-bot.vermilion { border-left-color: var(--vermilion); }
+  .bubble-bot.forest { border-color: var(--forest); }
+  .bubble-bot.vermilion { border-color: var(--vermilion); }
 
   .bot-text { color: var(--ink); font-size: 14px; white-space: pre-line; }
   .bot-text code {
@@ -153,7 +160,7 @@
   /* Guided Step Card inside Chat */
   .step-card {
     background: var(--paper);
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--rule-strong); border-radius: 12px;
     padding: 16px;
     display: flex; flex-direction: column; gap: 14px;
   }
@@ -165,30 +172,29 @@
   }
   .step-section { display: flex; flex-direction: column; gap: 6px; }
   .step-label {
-    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.07em;
-    text-transform: uppercase; color: var(--ink-muted); font-weight: 600;
+    font-size: 13px; color: var(--ink-secondary); font-weight: 600;
   }
 
   /* Inline File Drop Box inside Step Card */
   .inline-drop {
     background: var(--sheet);
-    border: 1.5px dashed var(--rule-strong);
+    border: 1.5px dashed var(--rule-strong); border-radius: 10px;
     padding: 18px 16px;
     text-align: center;
     cursor: pointer;
     transition: border-color 0.14s ease, background-color 0.14s ease;
     display: flex; flex-direction: column; align-items: center; gap: 5px;
   }
-  .inline-drop:hover, .inline-drop.dragover { border-color: var(--ink); background: var(--archival); }
+  .inline-drop:hover, .inline-drop.dragover { border-color: var(--accent); background: var(--archival); }
   .inline-drop.has-file {
     border-style: solid; border-color: var(--forest); background: var(--forest-bg);
   }
   .inline-drop strong { font-size: 13.5px; color: var(--ink); }
-  .inline-drop span { font-family: var(--mono); font-size: 11.5px; color: var(--ink-muted); }
+  .inline-drop span { font-size: 12.5px; color: var(--ink-muted); }
   .inline-drop.has-file strong { color: var(--forest); }
 
   /* Mode Switcher inside Step Card */
-  .mode-row { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--rule-strong); background: var(--sheet); }
+  .mode-row { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--rule-strong); border-radius: 10px; overflow: hidden; background: var(--sheet); }
   .mode-btn {
     border: none; background: var(--sheet); color: var(--ink);
     padding: 11px 13px; text-align: left; cursor: pointer;
@@ -196,16 +202,16 @@
   }
   .mode-btn + .mode-btn { border-left: 1px solid var(--rule-strong); }
   .mode-btn:hover:not(.active) { background: var(--archival); }
-  .mode-btn.active { background: var(--ink); color: var(--sheet); }
+  .mode-btn.active { background: var(--accent); color: var(--on-accent); }
   .mode-btn b { display: block; font-size: 13px; }
-  .mode-btn small { display: block; font-family: var(--mono); font-size: 10.5px; color: var(--ink-muted); margin-top: 2px; }
-  .mode-btn.active small { color: rgba(255,255,255,0.72); }
+  .mode-btn small { display: block; font-size: 12px; color: var(--ink-muted); margin-top: 2px; }
+  .mode-btn.active small { color: #3F1D4C; }
 
   .input-group {
     display: flex; align-items: stretch;
-    border: 1px solid var(--rule-strong); background: var(--sheet);
+    border: 1px solid var(--rule-strong); border-radius: 10px; overflow: hidden; background: var(--sheet);
   }
-  .input-group:focus-within { border-color: var(--ink); }
+  .input-group:focus-within { border-color: var(--accent); }
   .input-group input {
     flex: 1; border: none; background: transparent;
     padding: 10px 12px; font-family: var(--mono); font-size: 13px; color: var(--ink); outline: none;
@@ -219,35 +225,35 @@
 
   textarea.inline-ta {
     width: 100%; min-height: 92px; resize: vertical;
-    border: 1px solid var(--rule-strong); background: var(--sheet);
+    border: 1px solid var(--rule-strong); border-radius: 10px; background: var(--sheet);
     padding: 10px 12px; font-family: var(--mono); font-size: 12px; color: var(--ink); outline: none;
   }
-  textarea.inline-ta:focus { border-color: var(--ink); }
+  textarea.inline-ta:focus { border-color: var(--accent); }
 
   .action-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-    padding: 10px 15px; border: 1px solid var(--rule-strong);
+    padding: 10px 15px; border: 1px solid var(--rule-strong); border-radius: 10px;
     background: var(--sheet); color: var(--ink);
     font-family: var(--sans); font-size: 13px; font-weight: 600;
     cursor: pointer; transition: all 0.14s ease;
   }
   .btn:hover { background: var(--archival); border-color: var(--ink); }
   .btn:disabled { opacity: 0.65; cursor: wait; pointer-events: none; }
-  .btn-ink { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
-  .btn-ink:hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+  .btn-ink { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn-ink:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
   .btn-full { width: 100%; }
   .btn-vermilion { background: var(--vermilion-soft); border-color: var(--vermilion-border); color: var(--vermilion); }
-  .btn-vermilion:hover { border-color: var(--vermilion); background: #fbe5e3; }
+  .btn-vermilion:hover { border-color: var(--vermilion); background: #5E2557; }
   .btn-forest { background: var(--forest-bg); border-color: var(--forest-border); color: var(--forest); }
-  .btn-forest:hover { border-color: var(--forest); background: #dff2e6; }
+  .btn-forest:hover { border-color: var(--forest); background: #245070; }
   .btn-sm { padding: 7px 11px; font-size: 12px; }
 
   .meta-line {
     font-family: var(--mono); font-size: 11.5px; color: var(--ink-secondary);
-    background: var(--archival); border: 1px solid var(--rule); padding: 9px 11px;
-    word-break: break-all; white-space: pre-line;
+    background: var(--archival); border: 1px solid var(--rule); padding: 9px 11px; border-radius: 10px;
+    overflow-wrap: anywhere; white-space: pre-line;
   }
   .meta-line.ok { background: var(--forest-bg); border-color: var(--forest-border); color: var(--forest); }
   .meta-line.err { background: var(--vermilion-soft); border-color: var(--vermilion-border); color: var(--vermilion); }
@@ -267,68 +273,72 @@
   .badge-medium { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-border); }
   .badge-high, .badge-critical { background: var(--vermilion-soft); color: var(--vermilion); border-color: var(--vermilion-border); }
 
-  .finding-item { border: 1px solid var(--rule); background: var(--sheet); padding: 9px 11px; font-size: 12.5px; }
+  .finding-item { border: 1px solid var(--rule); border-radius: 10px; background: var(--sheet); padding: 9px 11px; font-size: 12.5px; }
   .finding-item strong { margin-left: 7px; }
   .finding-item p { margin-top: 4px; color: var(--ink-secondary); font-size: 12px; }
 
   .inline-progress {
     display: flex; flex-direction: column; gap: 6px;
-    background: var(--archival); border-left: 2px solid var(--vermilion); padding: 9px 12px;
+    background: var(--archival); border-radius: 10px; padding: 9px 12px;
   }
   .inline-progress-head { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11.5px; font-weight: 600; }
   .spinner {
     width: 13px; height: 13px; border: 2px solid var(--rule-strong);
-    border-top-color: var(--vermilion); border-radius: 50%;
+    border-top-color: var(--accent); border-radius: 50%;
     animation: spin 0.7s linear infinite; flex-shrink: 0;
   }
-  .btn-ink .spinner { border-color: rgba(255,255,255,0.3); border-top-color: #fff; }
+  .btn-ink .spinner { border-color: rgba(26,15,58,0.3); border-top-color: var(--on-accent); }
   @keyframes spin { to { transform: rotate(360deg); } }
   .track { position: relative; width: 100%; height: 3px; background: var(--rule); overflow: hidden; }
   .track::after {
     content: ""; position: absolute; top: 0; left: -40%; width: 40%; height: 100%;
-    background: var(--ink); animation: slide 1.1s ease-in-out infinite;
+    background: var(--accent); animation: slide 1.1s ease-in-out infinite;
   }
 
   /* Bottom Composer */
   .composer-wrap {
-    background: var(--sheet); border-top: 1px solid var(--rule);
+    background: var(--deep); border-top: 1px solid var(--rule);
     padding: 13px 20px 17px; flex-shrink: 0;
   }
   .composer-inner { max-width: 740px; margin: 0 auto; display: flex; flex-direction: column; gap: 7px; }
   .composer-bar {
     display: flex; align-items: stretch;
-    border: 1.5px solid var(--rule-strong); background: var(--paper);
+    border: 1.5px solid var(--rule-strong); border-radius: 10px; overflow: hidden; background: var(--paper);
     transition: border-color 0.14s ease;
   }
-  .composer-bar:focus-within { border-color: var(--ink); background: var(--sheet); }
+  .composer-bar:focus-within { border-color: var(--accent); background: var(--sheet); }
   .composer-bar input {
     flex: 1; border: none; background: transparent;
     padding: 13px 14px; font-family: var(--sans); font-size: 14px; color: var(--ink); outline: none;
   }
   .send-btn {
-    border: none; background: var(--ink); color: var(--sheet);
-    padding: 0 20px; font-family: var(--mono); font-size: 12px; font-weight: 700;
-    letter-spacing: 0.05em; cursor: pointer;
+    border: none; background: var(--accent); color: var(--on-accent);
+    padding: 0 20px; font-size: 13px; font-weight: 700; cursor: pointer;
     display: inline-flex; align-items: center; gap: 7px;
   }
-  .send-btn:hover { background: var(--ink-secondary); }
+  .send-btn:hover { background: var(--accent-hover); }
   .send-btn:disabled { opacity: 0.65; cursor: wait; }
 
   .composer-hint {
-    display: flex; justify-content: space-between; font-family: var(--mono);
-    font-size: 10.5px; color: var(--ink-muted); flex-wrap: wrap; gap: 6px;
+    display: flex; justify-content: space-between;
+    font-size: 12px; color: var(--ink-muted); flex-wrap: wrap; gap: 6px;
   }
 
   .toast {
     position: fixed; bottom: 86px; left: 50%; transform: translateX(-50%);
-    background: var(--ink); color: var(--sheet); padding: 9px 16px;
-    font-family: var(--mono); font-size: 12px; opacity: 0; pointer-events: none;
+    background: #7C8CFF; color: #0F0B36; padding: 10px 16px; border-radius: 10px;
+    font-size: 13px; opacity: 0; pointer-events: none;
     transition: opacity 0.18s ease; z-index: 260;
   }
   .toast.show { opacity: 1; }
   .hidden { display: none !important; }
 
+  @media (prefers-reduced-motion: reduce) {
+    .turn { animation: none; }
+  }
+
   @media (max-width: 680px) {
+    .hero h1 { font-size: 27px; }
     .starter-grid, .mode-row { grid-template-columns: 1fr; }
     .mode-btn + .mode-btn { border-left: none; border-top: 1px solid var(--rule-strong); }
     .brand-ver { display: none; }
@@ -351,45 +361,40 @@
     </div>
 
     <div class="topbar-right">
-      <span class="pill pill-forest"><span class="dot"></span><span data-i18n="offline_pill">Yerel çalışır · 127.0.0.1</span></span>
-      <span class="pill" id="ai-engine-pill" data-i18n="ai_local">AI: Yerel Motor</span>
+      <span class="pill pill-forest"><span class="dot"></span><span data-i18n="offline_pill">Runs locally · 127.0.0.1</span></span>
+      <span class="pill" id="ai-engine-pill" data-i18n="ai_local">AI: Built-in</span>
       <span class="pill hidden" id="session-key-pill"></span>
       <div class="lang-inline">
-        <button type="button" id="btn-tr" class="active">TR</button>
+        <button type="button" id="btn-tr">TR</button>
         <span style="color:var(--rule-strong)">/</span>
-        <button type="button" id="btn-en">EN</button>
+        <button type="button" id="btn-en" class="active">EN</button>
       </div>
-      <button type="button" class="btn-ghost" id="btn-clear" data-i18n="btn_new_chat">Temizle</button>
+      <button type="button" class="btn-ghost" id="btn-clear" data-i18n="btn_new_chat">Clear</button>
     </div>
   </header>
 
   <main class="stage" id="stage">
     <div class="stream" id="stream">
       <section class="hero" id="welcome-hero">
-        <span class="hero-kicker" data-i18n="hero_kicker">ADIM ADIM KONUŞARAK KASA &amp; SAVUNMA</span>
-        <h1 data-i18n="hero_title">Merhaba! Bugün ne yapmak istersin?</h1>
-        <p data-i18n="hero_sub">Önce aşağıdan bir işlem seç veya ne yapmak istediğini yaz — sana sadece o işlem için gereken tek bir temiz kart açacağım.</p>
+        <h1 data-i18n="hero_title">Hi! What would you like to do today?</h1>
+        <p data-i18n="hero_sub">Pick an option below or tell me in plain language — I'll open one clean step card with the exact file &amp; key fields you need.</p>
 
         <div class="starter-grid">
           <button type="button" class="starter-card" id="start-encrypt">
-            <span class="starter-num" data-i18n="st1_n">01 · ŞİFRELE</span>
-            <strong data-i18n="st1_t">Dosya Şifrele</strong>
-            <span data-i18n="st1_s">Fotoğraf, PDF veya belgeyi tek kartta kilitle</span>
+            <strong data-i18n="st1_t">Encrypt a File</strong>
+            <span data-i18n="st1_s">Lock any photo, PDF, or document in one card</span>
           </button>
           <button type="button" class="starter-card" id="start-decrypt">
-            <span class="starter-num" data-i18n="st2_n">02 · AÇ &amp; YÜKSELT</span>
-            <strong data-i18n="st2_t">Şifreli Dosya (.pqv) Aç veya Yükselt</strong>
-            <span data-i18n="st2_s">Kilitli dosyanı çöz ya da Hibrit PQC'ye taşı</span>
+            <strong data-i18n="st2_t">Unlock or Upgrade a .pqv File</strong>
+            <span data-i18n="st2_s">Open a locked file, or switch it from a password to a key</span>
           </button>
           <button type="button" class="starter-card" id="start-wallet">
-            <span class="starter-num" data-i18n="st3_n">03 · SOĞUK CÜZDAN</span>
-            <strong data-i18n="st3_t">Seed Phrase / Gizli Metin</strong>
-            <span data-i18n="st3_s">Yazdırılabilir zırhlı metin üret veya çöz</span>
+            <strong data-i18n="st3_t">Cold Wallet / Secret Text</strong>
+            <span data-i18n="st3_s">Create or unlock printable ASCII Armor</span>
           </button>
           <button type="button" class="starter-card" id="start-guard">
-            <span class="starter-num" data-i18n="st4_n">04 · PQGUARD</span>
-            <strong data-i18n="st4_t">Bilgisayarımı / Maili Tara</strong>
-            <span data-i18n="st4_s">Deneysel: basit sistem ve e-posta kontrolleri</span>
+            <strong data-i18n="st4_t">Scan My Computer / Email</strong>
+            <span data-i18n="st4_s">Experimental: basic host and email checks</span>
           </button>
         </div>
       </section>
@@ -399,15 +404,15 @@
   <footer class="composer-wrap">
     <div class="composer-inner">
       <form class="composer-bar" id="composer-form">
-        <input type="text" id="composer-input" autocomplete="off" placeholder="Ne yapmak istersin? Örn: 'dosya şifrele', 'dosya aç', 'soğuk cüzdan', 'sistemimi tara'..." />
+        <input type="text" id="composer-input" autocomplete="off" placeholder="What would you like to do? e.g. 'encrypt a file', 'decrypt file', 'cold wallet', 'scan host'..." />
         <button type="submit" class="send-btn" id="btn-send">
-          <span data-i18n="btn_send">GÖNDER</span>
+          <span data-i18n="btn_send">SEND</span>
           <span>→</span>
         </button>
       </form>
       <div class="composer-hint">
-        <span data-i18n="hint_left">Önce ne yapmak istediğini söyle — dosya ve şifre alanı sohbetin içinde tek seferde açılır.</span>
-        <span data-i18n="hint_right">Deneysel · Dosyaların bu bilgisayarda işlenir</span>
+        <span data-i18n="hint_left">Tell me what you want first — the exact file drop &amp; password card opens once inside chat.</span>
+        <span data-i18n="hint_right">Experimental · Your files are processed on this computer</span>
       </div>
     </div>
   </footer>
@@ -423,16 +428,11 @@ const I18N = {
     offline_pill: "Yerel çalışır · 127.0.0.1",
     ai_local: "AI: Yerel Motor",
     btn_new_chat: "Temizle",
-    hero_kicker: "ADIM ADIM KONUŞARAK KASA & SAVUNMA",
     hero_title: "Merhaba! Bugün ne yapmak istersin?",
     hero_sub: "Önce aşağıdan bir işlem seç veya ne yapmak istediğini yaz — sana sadece o işlem için gereken tek bir temiz kart açacağım.",
-    st1_n: "01 · ŞİFRELE",
     st1_t: "Dosya Şifrele", st1_s: "Fotoğraf, PDF veya belgeyi tek kartta kilitle",
-    st2_n: "02 · AÇ & YÜKSELT",
-    st2_t: "Şifreli Dosya (.pqv) Aç veya Yükselt", st2_s: "Kilitli dosyanı çöz ya da Hibrit PQC'ye taşı",
-    st3_n: "03 · SOĞUK CÜZDAN",
+    st2_t: "Şifreli Dosya (.pqv) Aç veya Yükselt", st2_s: "Kilitli dosyanı aç ya da parolasını anahtara çevir",
     st3_t: "Seed Phrase / Gizli Metin", st3_s: "Yazdırılabilir zırhlı metin üret veya çöz",
-    st4_n: "04 · PQGUARD",
     st4_t: "Bilgisayarımı / Maili Tara", st4_s: "Deneysel: basit sistem ve e-posta kontrolleri",
     btn_send: "GÖNDER",
     hint_left: "Önce ne yapmak istediğini söyle — dosya ve şifre alanı sohbetin içinde tek seferde açılır.",
@@ -443,16 +443,11 @@ const I18N = {
     offline_pill: "Runs locally · 127.0.0.1",
     ai_local: "AI: Built-in",
     btn_new_chat: "Clear",
-    hero_kicker: "GUIDED CONVERSATIONAL VAULT & DEFENSE",
     hero_title: "Hi! What would you like to do today?",
     hero_sub: "Pick an option below or tell me in plain language — I'll open one clean step card with the exact file & key fields you need.",
-    st1_n: "01 · ENCRYPT",
     st1_t: "Encrypt a File", st1_s: "Lock any photo, PDF, or document in one card",
-    st2_n: "02 · OPEN & UPGRADE",
-    st2_t: "Unlock or Upgrade a .pqv File", st2_s: "Decrypt your file or migrate it to Hybrid PQC",
-    st3_n: "03 · COLD WALLET",
+    st2_t: "Unlock or Upgrade a .pqv File", st2_s: "Open a locked file, or switch it from a password to a key",
     st3_t: "Cold Wallet / Secret Text", st3_s: "Create or unlock printable ASCII Armor",
-    st4_n: "04 · PQGUARD",
     st4_t: "Scan My Computer / Email", st4_s: "Experimental: basic host and email checks",
     btn_send: "SEND",
     hint_left: "Tell me what you want first — the exact file drop & password card opens once inside chat.",
@@ -461,7 +456,7 @@ const I18N = {
   }
 };
 
-let lang = "tr";
+let lang = "en";
 const t = (tr, en) => (lang === "tr" ? tr : en);
 let sessionKeypair = null;
 let activeJobs = 0;
@@ -481,11 +476,11 @@ function asciiUpper(s) {
 }
 function scrollBottom() { stage.scrollTop = stage.scrollHeight; }
 
-function toast(msg) {
+function toast(msg, ms = 3000) {
   const el = document.getElementById("toast");
   el.textContent = msg;
   el.classList.add("show");
-  setTimeout(() => el.classList.remove("show"), 3000);
+  setTimeout(() => el.classList.remove("show"), ms);
 }
 
 function setProgress(on) {
@@ -592,7 +587,7 @@ window.addEventListener("beforeunload", e => {
 function updateSessionKeyPill() {
   const el = document.getElementById("session-key-pill");
   if (sessionKeypair) {
-    el.textContent = `PQC Key: ${sessionKeypair.fingerprint.slice(0, 9)}…`;
+    el.textContent = `${t("Anahtar", "Key")}: ${sessionKeypair.fingerprint.slice(0, 9)}…`;
     el.title = sessionKeypair.fingerprint;
     el.classList.remove("hidden");
   } else {
@@ -602,6 +597,7 @@ function updateSessionKeyPill() {
 
 function setLang(l) {
   lang = l;
+  document.documentElement.lang = l;
   document.getElementById("btn-tr").classList.toggle("active", l === "tr");
   document.getElementById("btn-en").classList.toggle("active", l === "en");
   document.querySelectorAll("[data-i18n]").forEach(el => {
@@ -657,7 +653,19 @@ function makeInlineProgress(label) {
   return el;
 }
 
-function wireInlineDrop(dropEl, fileInput, onFile) {
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+
+function wireInlineDrop(dropEl, fileInput, onPicked) {
+  const onFile = f => {
+    // A locked file is slightly larger than its original.
+    const limit = MAX_FILE_BYTES + (f.name.endsWith(".pqv") ? 1024 * 1024 : 0);
+    if (f.size > limit) {
+      toast(t("Bu dosya 64 MiB'tan büyük. Büyük dosyalar için komut satırını kullan: pqvault encrypt DOSYA",
+        "This file is larger than 64 MiB. Use the command line for large files: pqvault encrypt FILE"), 8000);
+      return;
+    }
+    return onPicked(f);
+  };
   dropEl.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
     const f = fileInput.files[0];
@@ -669,6 +677,11 @@ function wireInlineDrop(dropEl, fileInput, onFile) {
   dropEl.addEventListener("drop", e => {
     e.preventDefault(); e.stopPropagation();
     dropEl.classList.remove("dragover");
+    if (e.dataTransfer.items?.[0]?.webkitGetAsEntry?.()?.isDirectory) {
+      toast(t("Bu bir klasör. Önce .zip yapıp onu bırak ya da komut satırını kullan: pqvault encrypt KLASÖR",
+        "This is a folder. Make a .zip of it first, or use the command line: pqvault encrypt FOLDER"), 8000);
+      return;
+    }
     const f = e.dataTransfer.files[0];
     if (f) onFile(f);
   });
@@ -680,8 +693,8 @@ function wireInlineDrop(dropEl, fileInput, onFile) {
 function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
   const bubble = addBotTurn(
     lang === "tr"
-      ? "Harika! Aşağıdaki tek kartta dosyanı seç ve yöntemini belirle — tek seferde mühürleyip sana indireyim:"
-      : "Great! Drop your file and choose the method right inside this single card:",
+      ? "Harika! Aşağıdaki tek kartta dosyanı seç ve nasıl kilitleneceğini belirle:"
+      : "Great! Choose your file and how to lock it:",
     "",
     engineTag
   );
@@ -697,20 +710,20 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
       <input type="file" class="f-in hidden" />
       <div class="inline-drop f-drop">
         <strong class="f-title">${lang === "tr" ? "Dosyayı buraya sürükle veya tıkla seç" : "Drag & drop file here or click to choose"}</strong>
-        <span class="f-sub">${lang === "tr" ? "Fotoğraf, PDF, arşiv veya herhangi bir dosya (maks. 64 MiB)" : "Photo, PDF, backup, or any file (max 64 MiB)"}</span>
+        <span class="f-sub">${lang === "tr" ? "Tek dosya, en fazla 64 MiB. Klasör için önce .zip yap." : "One file, up to 64 MiB. For a folder, make a .zip of it first."}</span>
       </div>
     </div>
 
     <div class="step-section">
-      <span class="step-label">2 · ${lang === "tr" ? "GÜVENLİK YÖNTEMİ" : "SECURITY METHOD"}</span>
+      <span class="step-label">2 · ${lang === "tr" ? "NASIL KİLİTLENSİN?" : "HOW TO LOCK IT"}</span>
       <div class="mode-row">
         <button type="button" class="mode-btn m-pass ${mode === "password" ? "active" : ""}">
-          <b>${lang === "tr" ? "Parola ile (Argon2id 256 MiB)" : "Password (Argon2id 256 MiB)"}</b>
-          <small>${lang === "tr" ? "Kendi belirlediğin parolayla kilitle" : "Lock with your own passphrase"}</small>
+          <b>${lang === "tr" ? "Parolayla" : "With a password"}</b>
+          <small>${lang === "tr" ? "Aklında tutarsın · Argon2id" : "You remember it · Argon2id"}</small>
         </button>
         <button type="button" class="mode-btn m-pqc ${mode === "hybrid" ? "active" : ""}">
-          <b>${lang === "tr" ? "Hibrit Post-Kuantum (ML-KEM-768)" : "Hybrid Post-Quantum (ML-KEM-768)"}</b>
-          <small>${lang === "tr" ? "Parolasız · otomatik X25519 + ML-KEM-768 anahtarı" : "No password · auto X25519 + ML-KEM-768 key"}</small>
+          <b>${lang === "tr" ? "Anahtar dosyasıyla" : "With a key file"}</b>
+          <small>${lang === "tr" ? "Dosyayı sen saklarsın · X25519 + ML-KEM-768" : "You keep the file · X25519 + ML-KEM-768"}</small>
         </button>
       </div>
     </div>
@@ -726,8 +739,8 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
 
     <div class="meta-line pqc-note ${mode === "hybrid" ? "" : "hidden"}">
       ${sessionKeypair
-        ? (lang === "tr" ? `Oturumdaki Hibrit PQC anahtarın (${sessionKeypair.fingerprint}) kullanılacak.` : `Will use your session Hybrid PQC key (${sessionKeypair.fingerprint}).`)
-        : (lang === "tr" ? "Anahtar kopyalamana gerek yok: senin için taze bir X25519 + ML-KEM-768 anahtar çifti otomatik üretilip indirme olarak verilecek." : "No key setup needed: a fresh X25519 + ML-KEM-768 keypair will be generated and provided for download.")}
+        ? (lang === "tr" ? `Bu oturumdaki anahtarın (${sessionKeypair.fingerprint}) kullanılacak.` : `Will use your key from this session (${sessionKeypair.fingerprint}).`)
+        : (lang === "tr" ? "Senin için bir anahtar dosyası (.pqkey) üretilecek. Onu iyi sakla: kaybedersen dosyan bir daha açılamaz." : "A key file (.pqkey) will be made for you. Keep it safe: if you lose it, your file can never be opened.")}
     </div>
   `;
 
@@ -779,8 +792,8 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
     }
 
     prog.querySelector(".p-lbl").textContent = mode === "hybrid"
-      ? (lang === "tr" ? "Hibrit X25519 + ML-KEM-768 + AES-256-GCM ile mühürleniyor..." : "Sealing with X25519 + ML-KEM-768 + AES-256-GCM...")
-      : (lang === "tr" ? "Argon2id (256 MiB Paranoid) + AES-256-GCM ile mühürleniyor..." : "Sealing with Argon2id (256 MiB) + AES-256-GCM...");
+      ? (lang === "tr" ? "Anahtarla kilitleniyor..." : "Locking with the key...")
+      : (lang === "tr" ? "Parolayla kilitleniyor, birkaç saniye sürebilir..." : "Locking with the password, this can take a few seconds...");
 
     withBtnBusy(runBtn, prog, async () => {
       try {
@@ -797,8 +810,8 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
           card.classList.add("completed");
           const okB = addBotTurn(
             lang === "tr"
-              ? `Hazır! "${chosenFile.name}" Hibrit Post-Kuantum (X25519 + ML-KEM-768) ile mühürlendi. Hem şifreli dosyanı hem de gizli anahtarını aşağıdan indirebilirsin:`
-              : `Done! "${chosenFile.name}" is sealed with Hybrid Post-Quantum (X25519 + ML-KEM-768):`,
+              ? `Hazır! "${chosenFile.name}" kilitlendi. Önce anahtarını, sonra kilitli dosyanı indir. Buluta yalnızca kilitli dosyayı koy, anahtarı başka yerde sakla:`
+              : `Done! "${chosenFile.name}" is locked. Download the key first, then the locked file. Upload only the locked file to the cloud and keep the key somewhere else:`,
             "forest"
           );
           const meta = document.createElement("div");
@@ -829,8 +842,8 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
           card.classList.add("completed");
           const okB = addBotTurn(
             lang === "tr"
-              ? `Hazır! "${chosenFile.name}" Paranoid Argon2id (256 MiB) + AES-256-GCM ile mühürlendi:`
-              : `Done! "${chosenFile.name}" is sealed with Paranoid Argon2id (256 MiB) + AES-256-GCM:`,
+              ? `Hazır! "${chosenFile.name}" kilitlendi. Kilitli dosyayı indir ve parolanı unutma: onsuz açılamaz:`
+              : `Done! "${chosenFile.name}" is locked. Download the locked file and remember your password: it cannot be opened without it:`,
             "forest"
           );
           const meta = document.createElement("div");
@@ -895,7 +908,7 @@ function openGuidedDecryptCard(engineTag = "") {
     </div>
 
     <div class="step-section unlock-hybrid hidden">
-      <span class="step-label">2 · ${lang === "tr" ? "HİBRİT PQC GİZLİ ANAHTAR (.PQKEY)" : "HYBRID PQC SECRET KEY (.PQKEY)"}</span>
+      <span class="step-label">2 · ${lang === "tr" ? "ANAHTAR DOSYAN (.PQKEY)" : "YOUR KEY FILE (.PQKEY)"}</span>
       <input type="file" class="k-in hidden" accept=".pqkey,.json" />
       <div class="inline-drop k-drop" style="padding:12px">
         <strong class="k-title">${sessionKeypair ? `✓ ${t("Oturumdaki anahtar hazır", "Session key ready")} (${sessionKeypair.fingerprint})` : (lang === "tr" ? ".pqkey gizli anahtar dosyanı seç veya bırak" : "Drop or pick your .pqkey secret key")}</strong>
@@ -1000,10 +1013,10 @@ function openGuidedDecryptCard(engineTag = "") {
         const btnMig = document.createElement("button");
         btnMig.type = "button";
         btnMig.className = "btn btn-forest";
-        btnMig.textContent = lang === "tr" ? "Hibrit PQC'ye Yükselt (Migrate)" : "Upgrade to Hybrid PQC";
+        btnMig.textContent = lang === "tr" ? "Paroladan anahtara geçir" : "Switch to a key file";
         btnMig.onclick = () => {
           if (!dPass.value) { toast(lang === "tr" ? "Yükseltmek için mevcut parolayı gir!" : "Enter current password first!"); return; }
-          prog.querySelector(".p-lbl").textContent = lang === "tr" ? "RAM içinde X25519 + ML-KEM-768 standardına yükseltiliyor..." : "Migrating to X25519 + ML-KEM-768 in RAM...";
+          prog.querySelector(".p-lbl").textContent = lang === "tr" ? "Yeni anahtarla kilitleniyor..." : "Locking with a new key...";
           withBtnBusy(btnMig, prog, async () => {
             try {
               const kp = sessionKeypair || await newSessionKeypair();

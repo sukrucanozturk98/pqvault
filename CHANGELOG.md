@@ -3,11 +3,18 @@
 ## 0.5.1
 
 - Downloads for macOS and Linux, so installing Rust is no longer required.
-- The web page no longer shows Turkish text when set to English.
+- The web page now opens in English, with Turkish one click away, and no longer mixes the two.
+- The terminal assistant (`pqvault chat`) replies in English. Turkish commands still work.
 - In English, the "Scan My Computer" card and requests such as "generate key" now work instead of
   showing the help message.
 - Scans that find nothing no longer say "clean", and claims such as "100% offline" and
   "zero-network" are gone from the program.
+- The web page has a new look: dark violet, with an interference pattern behind the cards.
+- The web page uses plain words: lock a file "with a password" or "with a key file".
+- Saying that you lost your key or password now explains what can be done. It used to offer a new
+  key, which cannot open old files.
+- The assistant understands more everyday requests, and the page explains what to do with folders.
+- The web page now really accepts files up to 64 MiB. The limit was about 48 MiB.
 
 ## 0.5.0
 

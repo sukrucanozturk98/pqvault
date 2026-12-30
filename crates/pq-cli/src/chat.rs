@@ -15,24 +15,25 @@ use crate::{
     prompt_password,
 };
 
-/// Turkish + English command assistant. Matches keywords; makes no network requests.
+/// Terminal assistant. Replies in English and also accepts Turkish commands. Matches keywords;
+/// makes no network requests.
 pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
     println!("================================================================");
     println!(
-        "  PQVault Yerel Asistan v{} (deneysel)",
+        "  PQVault assistant v{} (experimental)",
         env!("CARGO_PKG_VERSION")
     );
     println!("================================================================");
-    println!("Ne yapmak istersin? Dogal dilde yazabilirsin (TR / EN):");
-    println!("  - \"anahtar uret\" / \"keygen\"  (X25519 + ML-KEM-768 anahtar cifti)");
-    println!("  - \"sifrele ./dosya.pdf\" / \"encrypt ./projem\"");
-    println!("  - \"coz ./dosya.pdf.pqv\" / \"decrypt ./dosya.pdf.pqv\"");
-    println!("  - \"yukselt ./dosya.pdf.pqv\" / \"migrate ./dosya.pdf.pqv\"");
-    println!("  - \"soguk cuzdan sifrele\" / \"soguk cuzdan coz\"");
-    println!("  - \"sistem kontrol\" / \"guard check\" (ortam guvenlik taramasi)");
-    println!("  - \"mail tara ./supheli.eml\" / \"scan-email ./supheli.eml\"");
-    println!("  - \"incele ./dosya.pdf.pqv\" / \"inspect ./dosya.pdf.pqv\"");
-    println!("  - \"yardim\" / \"cikis\"");
+    println!("What would you like to do? For example:");
+    println!("  - \"keygen mykey\"                   (make a key file pair)");
+    println!("  - \"encrypt ./report.pdf\"           (lock a file or folder)");
+    println!("  - \"decrypt ./report.pdf.pqv\"       (open it again)");
+    println!("  - \"migrate ./report.pdf.pqv\"       (switch to a new password or key)");
+    println!("  - \"wallet encrypt\" / \"wallet decrypt\" (short secret text)");
+    println!("  - \"guard check\"                    (basic check of this computer)");
+    println!("  - \"scan-email ./suspicious.eml\"    (basic phishing check)");
+    println!("  - \"inspect ./report.pdf.pqv\"       (show how a file is locked)");
+    println!("  - \"help\" / \"exit\"  (Turkish commands such as \"sifrele\" also work)");
     println!();
 
     let stdin = io::stdin();
@@ -53,21 +54,25 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
         let lower = input.to_lowercase();
 
         if matches!(lower.as_str(), "cikis" | "çıkış" | "exit" | "quit" | "q") {
-            println!("Gule gule!");
+            println!("Goodbye!");
             break;
         }
 
         if matches!(lower.as_str(), "yardim" | "yardım" | "help" | "?") {
-            println!("Ornek komutlar:");
-            println!("  anahtar uret [isim]         -> X25519 + ML-KEM-768 .pqkey/.pqpub uretir");
-            println!("  sifrele <dosya_veya_klasor> -> Parola veya .pqpub ile kilitler");
-            println!("  coz <dosya.pqv>             -> Dosyayi veya klasoru geri acar");
-            println!(
-                "  yukselt <dosya.pqv>         -> Eski kasayi RAM'de yeni algoritmaya yukselir"
-            );
-            println!("  soguk cuzdan sifrele / coz  -> Seed phrase icin zirhli metin");
-            println!("  incele <dosya.pqv>          -> Algoritma ve guvenlik durumunu gosterir");
-            println!("  cikis");
+            println!("Commands:");
+            println!("  keygen [name]             -> make a .pqkey and .pqpub pair");
+            println!("  encrypt <file or folder>  -> lock with a password or a .pqpub key");
+            println!("  decrypt <file.pqv>        -> open the file or folder again");
+            println!("  migrate <file.pqv>        -> switch to a new password or key");
+            println!("  wallet encrypt / decrypt  -> lock or open a short secret text");
+            println!("  inspect <file.pqv>        -> show how a file is locked");
+            println!("  exit");
+            continue;
+        }
+
+        // Not for commands with a path, such as `encrypt ./lost-keys.txt`.
+        if crate::ui::asks_about_lost_access(&lower) && !lower.contains(['.', '/']) {
+            println!("{}", crate::ui::LOST_ACCESS_EN);
             continue;
         }
 
@@ -85,11 +90,11 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
         if lower.contains("mail") || lower.contains("eml") || lower.contains("phishing") {
             let path_str = extract_path_arg(input)
                 .filter(|s| !s.eq_ignore_ascii_case("tara"))
-                .unwrap_or_else(|| prompt_line("Taranacak .eml e-posta dosya yolu: "));
+                .unwrap_or_else(|| prompt_line("Path of the .eml file to check: "));
             let path = PathBuf::from(strip_quotes(&path_str));
             match scan_eml_file(&path) {
                 Ok(report) => print_email_report(&path, &report),
-                Err(e) => eprintln!("[Hata] {e}"),
+                Err(e) => eprintln!("[Error] {e}"),
             }
             continue;
         }
@@ -99,7 +104,7 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             let prefix = extract_path_arg(input)
                 .filter(|s| !s.eq_ignore_ascii_case("uret") && !s.eq_ignore_ascii_case("üret"))
                 .unwrap_or_else(|| {
-                    let p = prompt_line("Anahtar dosya adi oneki [varsayilan: my_pqc]: ");
+                    let p = prompt_line("Name for the key files [default: my_pqc]: ");
                     if p.is_empty() { "my_pqc".into() } else { p }
                 });
             let (sk, pk) = generate_hybrid_keypair();
@@ -107,12 +112,12 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             let pk_path = PathBuf::from(format!("{prefix}.pqpub"));
             match (save_keypair(&sk, &pk, &sk_path, &pk_path), pk.fingerprint()) {
                 (Ok(()), Ok(fp)) => {
-                    println!("[Basarili] Hibrit Post-Kuantum Anahtar Cifti (X25519 + ML-KEM-768):");
-                    println!("  Acik Anahtar (paylasilabilir) : {}", pk_path.display());
-                    println!("  Gizli Anahtar (SAKLAYIN)      : {}", sk_path.display());
-                    println!("  Anahtar Parmak Izi            : {fp}");
+                    println!("[Done] New key pair (X25519 + ML-KEM-768):");
+                    println!("  Public key (shareable) : {}", pk_path.display());
+                    println!("  Secret key (KEEP SAFE) : {}", sk_path.display());
+                    println!("  Key fingerprint        : {fp}");
                 }
-                (Err(e), _) | (_, Err(e)) => eprintln!("[Hata] {e}"),
+                (Err(e), _) | (_, Err(e)) => eprintln!("[Error] {e}"),
             }
             continue;
         }
@@ -124,7 +129,7 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             || lower.contains("upgrade")
         {
             if let Err(e) = handle_chat_migrate(input) {
-                eprintln!("[Hata] {e}");
+                eprintln!("[Error] {e}");
             }
             continue;
         }
@@ -144,10 +149,10 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
                 || lower.contains("aç")
             {
                 if let Err(e) = handle_chat_secret_decrypt() {
-                    eprintln!("[Hata] {e}");
+                    eprintln!("[Error] {e}");
                 }
             } else if let Err(e) = handle_chat_secret_encrypt() {
-                eprintln!("[Hata] {e}");
+                eprintln!("[Error] {e}");
             }
             continue;
         }
@@ -158,11 +163,11 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             || lower.starts_with("kontrol")
         {
             let path_str = extract_path_arg(input)
-                .unwrap_or_else(|| prompt_line("Incelenecek .pqv dosya yolu: "));
+                .unwrap_or_else(|| prompt_line("Path of the .pqv file to inspect: "));
             let path = PathBuf::from(strip_quotes(&path_str));
             match inspect_file(&path) {
                 Ok(report) => print_inspect_report(&path, &report),
-                Err(e) => eprintln!("[Hata] {e}"),
+                Err(e) => eprintln!("[Error] {e}"),
             }
             continue;
         }
@@ -175,32 +180,32 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             || lower.starts_with("aç ")
         {
             let path_str = extract_path_arg(input)
-                .unwrap_or_else(|| prompt_line("Cozulecek .pqv dosya yolu: "));
+                .unwrap_or_else(|| prompt_line("Path of the .pqv file to open: "));
             let path = PathBuf::from(strip_quotes(&path_str));
             let out_dir = PathBuf::from(".");
             match inspect_file(&path) {
                 Ok(report) if report.header.suite == SuiteId::X25519MlKem768Aes256Gcm => {
-                    let sk_str = prompt_line("Hibrit PQC Gizli Anahtar (.pqkey) yolu: ");
+                    let sk_str = prompt_line("Path of your .pqkey file: ");
                     match HybridSecretKey::load_from_file(&PathBuf::from(strip_quotes(&sk_str))) {
                         Ok(sk) => match decrypt_file_hybrid_to_dir(&path, &out_dir, &sk) {
                             Ok((kind, restored)) => {
-                                println!("[Basarili] Cozuldu ({kind:?}) -> {}", restored.display());
+                                println!("[Done] Opened ({kind:?}) -> {}", restored.display());
                             }
-                            Err(e) => eprintln!("[Hata] {e}"),
+                            Err(e) => eprintln!("[Error] {e}"),
                         },
-                        Err(e) => eprintln!("[Hata] {e}"),
+                        Err(e) => eprintln!("[Error] {e}"),
                     }
                 }
-                Ok(_) => match prompt_password("Parola: ") {
+                Ok(_) => match prompt_password("Password: ") {
                     Ok(pass) => match decrypt_file_to_dir(&path, &out_dir, pass.as_bytes()) {
                         Ok((kind, restored)) => {
-                            println!("[Basarili] Cozuldu ({kind:?}) -> {}", restored.display());
+                            println!("[Done] Opened ({kind:?}) -> {}", restored.display());
                         }
-                        Err(e) => eprintln!("[Hata] {e}"),
+                        Err(e) => eprintln!("[Error] {e}"),
                     },
-                    Err(e) => eprintln!("[Hata] {e}"),
+                    Err(e) => eprintln!("[Error] {e}"),
                 },
-                Err(e) => eprintln!("[Hata] {e}"),
+                Err(e) => eprintln!("[Error] {e}"),
             }
             continue;
         }
@@ -212,26 +217,26 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             || lower.contains("encrypt")
         {
             let path_str = extract_path_arg(input)
-                .unwrap_or_else(|| prompt_line("Sifrelenecek dosya veya klasor yolu: "));
+                .unwrap_or_else(|| prompt_line("Path of the file or folder to lock: "));
             let path = PathBuf::from(strip_quotes(&path_str));
             let out_path = PathBuf::from(format!("{}.pqv", path.display()));
-            let mode = prompt_line("Mod sec [1 = Parola (Argon2id), 2 = Hibrit PQC (.pqpub)]: ");
+            let mode = prompt_line("Lock with [1 = a password, 2 = a key file (.pqpub)]: ");
             if mode.trim() == "2" {
-                let pk_str = prompt_line("Alicinin .pqpub acik anahtar yolu: ");
+                let pk_str = prompt_line("Path of the .pqpub file: ");
                 match HybridPublicKey::load_from_file(&PathBuf::from(strip_quotes(&pk_str))) {
                     Ok(pk) => match encrypt_path_hybrid_to_file(&path, &out_path, &pk) {
                         Ok(kind) => println!(
-                            "[Basarili] Hibrit PQC (X25519 + ML-KEM-768) ile kilitlendi ({kind:?}) -> {}",
+                            "[Done] Locked with the key ({kind:?}) -> {}",
                             out_path.display()
                         ),
-                        Err(e) => eprintln!("[Hata] {e}"),
+                        Err(e) => eprintln!("[Error] {e}"),
                     },
-                    Err(e) => eprintln!("[Hata] {e}"),
+                    Err(e) => eprintln!("[Error] {e}"),
                 }
             } else {
                 match prompt_new_password() {
                     Ok(pass) => {
-                        println!("Sifreleniyor (Argon2id + AES-256-GCM)...");
+                        println!("Locking (Argon2id + AES-256-GCM)...");
                         match encrypt_path_to_file(
                             &path,
                             &out_path,
@@ -239,21 +244,18 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
                             KdfProfile::Standard,
                         ) {
                             Ok(kind) => {
-                                println!(
-                                    "[Basarili] Kilitlendi ({kind:?}) -> {}",
-                                    out_path.display()
-                                );
+                                println!("[Done] Locked ({kind:?}) -> {}", out_path.display());
                             }
-                            Err(e) => eprintln!("[Hata] {e}"),
+                            Err(e) => eprintln!("[Error] {e}"),
                         }
                     }
-                    Err(e) => eprintln!("[Hata] {e}"),
+                    Err(e) => eprintln!("[Error] {e}"),
                 }
             }
             continue;
         }
 
-        println!("Komutu tam anlayamadim. 'yardim' yazarak ornek komutlari gorebilirsin.");
+        println!("I did not understand that. Type 'help' to see the commands.");
     }
 
     Ok(())
@@ -261,13 +263,13 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
 
 fn handle_chat_migrate(input: &str) -> Result<(), Box<dyn std::error::Error>> {
     let path_str = extract_path_arg(input)
-        .unwrap_or_else(|| prompt_line("Yukseltilecek mevcut .pqv dosya yolu: "));
+        .unwrap_or_else(|| prompt_line("Path of the .pqv file to migrate: "));
     let in_path = PathBuf::from(strip_quotes(&path_str));
     let out_path = PathBuf::from(format!("{}.upgraded.pqv", in_path.display()));
     let report = inspect_file(&in_path)?;
 
     let sk_opt = if report.header.suite == SuiteId::X25519MlKem768Aes256Gcm {
-        let sk_str = prompt_line("Mevcut kasayi acacak .pqkey gizli anahtar yolu: ");
+        let sk_str = prompt_line("Path of the .pqkey file that opens it now: ");
         Some(HybridSecretKey::load_from_file(&PathBuf::from(
             strip_quotes(&sk_str),
         ))?)
@@ -275,14 +277,13 @@ fn handle_chat_migrate(input: &str) -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let pass_opt = if sk_opt.is_none() {
-        Some(prompt_password("Mevcut kasa parolasi: ")?)
+        Some(prompt_password("Current password: ")?)
     } else {
         None
     };
 
-    let target_pk_str = prompt_line(
-        "Yeni hedef .pqpub acik anahtar yolu (Parola/Paranoid icin bos birakip Enter'a bas): ",
-    );
+    let target_pk_str =
+        prompt_line("Path of the new .pqpub file (or press Enter to use a new password): ");
     let target_pk = if !target_pk_str.trim().is_empty() {
         Some(HybridPublicKey::load_from_file(&PathBuf::from(
             strip_quotes(&target_pk_str),
@@ -312,7 +313,7 @@ fn handle_chat_migrate(input: &str) -> Result<(), Box<dyn std::error::Error>> {
 
     let res = migrate_file(&in_path, &out_path, unlock, target, false)?;
     println!(
-        "[Basarili] RAM icinde yukseltildi: {} -> {} ({})",
+        "[Done] Migrated: {} -> {} ({})",
         res.from_suite,
         res.to_suite,
         out_path.display()
@@ -321,21 +322,21 @@ fn handle_chat_migrate(input: &str) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn handle_chat_secret_encrypt() -> Result<(), Box<dyn std::error::Error>> {
-    println!("Gizli metni / seed phrase'i gir (ekranda gorunmez):");
-    let secret = Zeroizing::new(rpassword::prompt_password("Gizli metin: ")?);
+    println!("Enter the secret text (it is not shown on screen):");
+    let secret = Zeroizing::new(rpassword::prompt_password("Secret text: ")?);
     if secret.is_empty() {
-        return Err("Gizli metin bos olamaz".into());
+        return Err("The secret text cannot be empty".into());
     }
     let pass = prompt_new_password()?;
-    println!("Sifreleniyor (Argon2id Paranoid 256 MiB + AES-256-GCM)...");
+    println!("Locking (Argon2id 256 MiB + AES-256-GCM)...");
     let armor = encrypt_secret_text_armor(&secret, pass.as_bytes(), KdfProfile::Paranoid)?;
-    println!("\nAsagidaki zirhli metni guvenle saklayabilir veya kagida yazdirabilirsin:\n");
+    println!("\nSave or print this locked text:\n");
     println!("{armor}");
     Ok(())
 }
 
 fn handle_chat_secret_decrypt() -> Result<(), Box<dyn std::error::Error>> {
-    println!("Zirhli PQVAULT metnini yapistir ve bitince bos bir satirda Enter'a bas:");
+    println!("Paste the locked PQVAULT text, then press Enter on an empty line:");
     let mut armor_buf = String::new();
     let stdin = io::stdin();
     loop {
@@ -353,9 +354,9 @@ fn handle_chat_secret_decrypt() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let pass = prompt_password("Parola: ")?;
+    let pass = prompt_password("Password: ")?;
     let decrypted = decrypt_secret_text(armor_buf.as_bytes(), pass.as_bytes())?;
-    println!("\n[Cozulen Gizli Metin] (diske yazilmadi):");
+    println!("\n[Secret text] (not written to disk):");
     println!("{}", *decrypted);
     println!();
     Ok(())

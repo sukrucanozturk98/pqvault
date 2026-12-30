@@ -32,7 +32,7 @@ function loadPage() {
     return e;
   };
   const document = {
-    createElement: el, querySelectorAll: () => [], body: el(),
+    documentElement: {}, createElement: el, querySelectorAll: () => [], body: el(),
     getElementById: id => (page.byId[id] ||= el()),
   };
   const window = { addEventListener: (type, fn) => { page.listeners[type] = fn; } };
@@ -71,9 +71,9 @@ async function sealFile(page) {
   const input = card.querySelector(".f-in");
   input.files = [{ name: "a" }];
   input.listeners.change();
-  button(page, "Şifrele ve Hazırla").onclick();
+  button(page, "Encrypt Now").onclick();
   await settle();
-  return { file: button(page, "a.pqv"), key: button(page, "gizli_anahtarim.pqkey") };
+  return { file: button(page, "a.pqv"), key: button(page, "secret_key.pqkey") };
 }
 
 async function migrateFile(page) {
@@ -84,15 +84,15 @@ async function migrateFile(page) {
   input.listeners.change();
   await settle();
   card.querySelector(".d-pass").value = "password1";
-  button(page, "Migrate").onclick();
+  button(page, "Switch to a key file").onclick();
   await settle();
-  return { file: button(page, ".upgraded.pqv"), key: button(page, "gizli_anahtarim.pqkey") };
+  return { file: button(page, ".upgraded.pqv"), key: button(page, "secret_key.pqkey") };
 }
 
 test("keygen card keeps its own key after another key is generated", async () => {
   const page = loadPage();
   await page.runKeygenFlow("first");
-  const first = button(page, "gizli_anahtarim.pqkey");
+  const first = button(page, "secret_key.pqkey");
   await page.runKeygenFlow("second");
   first.onclick();
   assert.equal(page.downloads.at(-1).text, "SECRET1");
@@ -128,7 +128,7 @@ test("leaving or clearing warns only while a secret key is unsaved", async () =>
   page.byId["btn-clear"].onclick();
   assert.equal(page.confirms, 1);
 
-  button(page, "gizli_anahtarim.pqkey").onclick();
+  button(page, "secret_key.pqkey").onclick();
   assert.equal(leave(), false);
   page.byId["btn-clear"].onclick();
   assert.equal(page.confirms, 1);
@@ -144,9 +144,36 @@ test("every translated element has text in both languages", () => {
   assert.deepEqual(Object.keys(I18N.en).sort(), Object.keys(I18N.tr).sort());
   for (const key of keys) assert.ok(I18N.en[key], key);
   for (const text of Object.values(I18N.en)) assert.doesNotMatch(text, TURKISH);
-  for (const [tag, text] of [...body.matchAll(/<[^\/][^>]*>([^<]+)/g)].map(m => [m[0], m[1]])) {
-    if (TURKISH.test(text)) assert.match(tag, /data-i18n=/, `untranslated: ${text}`);
-  }
+  // The page opens in English, before any script runs.
+  assert.match(html, /<html lang="en">/);
+  assert.doesNotMatch(body, TURKISH);
+});
+
+test("folders and files over 64 MiB are refused with an explanation", () => {
+  const page = loadPage();
+  page.setLang("en");
+  page.openGuidedEncryptCard("password");
+  const card = page.elements.find(e => e.className === "step-card");
+  const [input, drop, title] = [".f-in", ".f-drop", ".f-title"].map(s => card.querySelector(s));
+  const MiB = 1024 * 1024;
+  const pick = (name, size) => { input.files = [{ name, size }]; input.listeners.change(); };
+  const dropItem = isDirectory => drop.listeners.drop({
+    preventDefault() {}, stopPropagation() {},
+    dataTransfer: { items: [{ webkitGetAsEntry: () => ({ isDirectory }) }], files: [{ name: "dropped", size: 96 }] },
+  });
+
+  pick("big.zip", 64 * MiB + 1);
+  assert.match(page.texts.at(-1), /larger than 64 MiB/);
+  dropItem(true);
+  assert.match(page.texts.at(-1), /This is a folder/);
+  assert.equal(title.textContent, undefined);
+
+  dropItem(false);
+  assert.match(title.textContent, /dropped/);
+  pick("ok.zip", 64 * MiB);
+  assert.match(title.textContent, /ok\.zip/);
+  pick("ok.zip.pqv", 64 * MiB + 500);
+  assert.match(title.textContent, /ok\.zip\.pqv/);
 });
 
 test("a scan that finds nothing is not presented as safe", async () => {
@@ -163,12 +190,11 @@ test("a scan that finds nothing is not presented as safe", async () => {
   }
 });
 
-test("no Turkish text appears in English mode", async () => {
+test("no Turkish text appears unless it is chosen", async () => {
   // Presses every button on every card, first with working answers and then with errors.
   for (const failing of [false, true]) {
     for (const suite of ["argon2id-aes256gcm", "x25519-mlkem768-aes256gcm"]) {
       const page = loadPage();
-      page.byId["btn-en"].listeners.click();
       page.texts.length = 0;
       const press = async root => { root.onclick?.(); await settle(); };
       const pick = async card => {
@@ -203,7 +229,7 @@ test("no Turkish text appears in English mode", async () => {
       open.querySelector(".d-pass").value = "password1";
       page.failing = failing;
       await press(button(page, "Decrypt File"));
-      if (suite.startsWith("argon2id")) await press(button(page, "Upgrade to Hybrid PQC"));
+      if (suite.startsWith("argon2id")) await press(button(page, "Switch to a key file"));
       page.failing = false;
 
       const wallet = newCard(() => page.openGuidedWalletCard());
