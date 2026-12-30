@@ -54,13 +54,17 @@ fn restrict_to_current_user(path: &Path) {
         sid.starts_with("S-1-").then(|| sid.to_owned())
     });
     if let Some(sid) = sid {
-        let _ = Command::new(system32.join("icacls.exe"))
-            .arg(path)
-            .args(["/inheritance:r", "/grant:r"])
-            .arg(format!("*{sid}:F"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let icacls = |args: &[&str]| {
+            let _ = Command::new(system32.join("icacls.exe"))
+                .arg(path)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        };
+        // The file can start with entries of its own, which `/inheritance:r` would keep.
+        icacls(&["/reset"]);
+        icacls(&["/inheritance:r", "/grant:r", &format!("*{sid}:F")]);
     }
 }
 
