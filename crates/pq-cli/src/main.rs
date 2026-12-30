@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 #[command(
     name = "pqvault",
     version,
-    about = "Crypto-agile, zero-network hybrid Post-Quantum vault (X25519 + ML-KEM-768 + AES-256-GCM & Argon2id)"
+    about = "Experimental file encryption with a password or post-quantum keys (X25519 + ML-KEM-768). Not independently audited."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -95,7 +95,7 @@ enum Commands {
         force: bool,
     },
 
-    /// Decrypt a cold-wallet ASCII-armored secret (never writes plaintext to disk)
+    /// Decrypt a cold-wallet ASCII-armored secret (prints it, does not write it to disk)
     SecretDecrypt {
         /// Optional path to an armored file (reads from stdin if omitted)
         input: Option<PathBuf>,
@@ -134,16 +134,16 @@ enum Commands {
         input: PathBuf,
     },
 
-    /// Offline host defense checks and `.eml` phishing email analyzer (`pq-guard`)
+    /// Experimental host and `.eml` email checks. Finding nothing does not mean you are safe
     Guard {
         #[command(subcommand)]
         action: GuardCommands,
     },
 
-    /// Start the 100% offline Turkish/English interactive assistant in terminal
+    /// Start the simple Turkish/English assistant in the terminal
     Chat,
 
-    /// Launch the 100% offline local drag-and-drop & chat web UI (127.0.0.1 only)
+    /// Open the drag-and-drop web page on this computer (127.0.0.1 only)
     Ui {
         /// Localhost port to bind (defaults to 7878)
         #[arg(short, long, default_value_t = 7878)]
@@ -248,7 +248,9 @@ pub fn print_email_report(path: &Path, report: &EmailScanReport) {
         report.risk_score, report.risk_level
     );
     if report.findings.is_empty() {
-        println!("  Result     : No spoofing or phishing indicators detected.");
+        println!(
+            "  Result     : No known signs found. This basic check misses many phishing emails."
+        );
     } else {
         println!("  Findings ({}):", report.findings.len());
         for f in &report.findings {

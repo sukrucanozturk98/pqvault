@@ -37,7 +37,7 @@ pub fn run_ui_server(port: u16, ollama: bool) -> Result<(), Box<dyn std::error::
 
     println!("================================================================");
     println!(
-        "  PQVault Local UI v{} (100% Offline — 127.0.0.1 only)",
+        "  PQVault Local UI v{} (127.0.0.1 only)",
         env!("CARGO_PKG_VERSION")
     );
     println!("================================================================");
@@ -811,9 +811,9 @@ fn plan_assistant_turn(
         return AssistantPlanResp {
             action: "cold_wallet_decrypt".into(),
             reply: if is_en {
-                "Detected an armored PQVault block. Enter your password or secret key below to unlock it purely in RAM.".into()
+                "Detected an armored PQVault block. Enter your password or secret key below to unlock it. The text is not written to disk.".into()
             } else {
-                "Zırhlı bir PQVault bloğu algıladım. Aşağıdan parolanı veya gizli anahtarını girerek diske hiç yazmadan RAM'de açabilirsin.".into()
+                "Zırhlı bir PQVault bloğu algıladım. Aşağıdan parolanı veya gizli anahtarını girerek açabilirsin. Metin diske yazılmaz.".into()
             },
             engine: "local".into(),
         };
@@ -883,7 +883,7 @@ fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
             return AssistantPlanResp {
                 action: "cold_wallet_decrypt".into(),
                 reply: if is_en {
-                    "Paste your ASCII Armor block below and I will unlock it purely in RAM.".into()
+                    "Paste your ASCII Armor block below and I will unlock it. The text is not written to disk.".into()
                 } else {
                     "Zırhlı metnini aşağıya yapıştır, diske tek bir bayt yazmadan RAM içinde açayım.".into()
                 },
@@ -1073,9 +1073,9 @@ fn plan_intent_local(req: &AssistantPlanReq) -> AssistantPlanResp {
     AssistantPlanResp {
         action: "help".into(),
         reply: if is_en {
-            "I'm your 100% offline PQVault assistant. Drag any file anywhere onto this window or tell me what you need: \"encrypt this with quantum security\", \"protect my cold wallet\", \"unlock my .pqv file\", \"scan my computer\", or \"test a phishing email\".".into()
+            "I'm PQVault's built-in assistant. Tell me what you need: \"encrypt this with quantum security\", \"protect my cold wallet\", \"unlock my .pqv file\", \"scan my computer\", or \"test a phishing email\".".into()
         } else {
-            "Ben PQVault'un %100 çevrimdışı yerel asistanıyım. Herhangi bir dosyanı bu pencereye sürükleyip bırakabilir veya doğrudan ne yapmak istediğini yazabilirsin:\n• \"Bu dosyayı kuantum güvenliğiyle şifrele\"\n• \"Soğuk cüzdanımı saklamak istiyorum\"\n• \"Şifreli dosyamı aç\" veya \"yükselt\"\n• \"Bilgisayarımda şüpheli bir şey var mı?\"\n• \"Örnek sahte mail tara\"".into()
+            "Ben PQVault'un yerleşik asistanıyım. Ne yapmak istediğini yazabilirsin:\n• \"Bu dosyayı kuantum güvenliğiyle şifrele\"\n• \"Soğuk cüzdanımı saklamak istiyorum\"\n• \"Şifreli dosyamı aç\" veya \"yükselt\"\n• \"Bilgisayarımda şüpheli bir şey var mı?\"\n• \"Örnek sahte mail tara\"".into()
         },
         engine: "local".into(),
     }

@@ -15,13 +15,13 @@ use crate::{
     prompt_password,
 };
 
-/// Deterministic, 100% offline Turkish + English command assistant.
-///
-/// Zero network requests, zero cloud APIs, zero LLM hallucinations —
-/// parses natural intent locally and invokes the audited `pq-crypto` engine.
+/// Turkish + English command assistant. Matches keywords; makes no network requests.
 pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
     println!("================================================================");
-    println!("  PQVault Yerel Asistan v0.3 (Hybrid PQC + PQGuard Savunma)");
+    println!(
+        "  PQVault Yerel Asistan v{} (deneysel)",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("================================================================");
     println!("Ne yapmak istersin? Dogal dilde yazabilirsin (TR / EN):");
     println!("  - \"anahtar uret\" / \"keygen\"  (X25519 + ML-KEM-768 anahtar cifti)");

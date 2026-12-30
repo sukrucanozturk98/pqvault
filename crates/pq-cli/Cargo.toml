@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "PQVault CLI and offline assistant for files, folders, and cold-wallet secrets"
+description = "Command line and local web page for PQVault, an experimental file encryption tool"
 
 [[bin]]
 name = "pqvault"

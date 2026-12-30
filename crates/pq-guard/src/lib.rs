@@ -1,6 +1,6 @@
 //! `pq-guard` — Offline defense layer for PQVault.
 //!
-//! Provides two practical, zero-network security modules:
+//! Provides two experimental, easily evaded checks that make no network requests:
 //! 1. **Pre-flight Host & Key Hygiene Check (`preflight`)**: Audits `.pqkey` permissions,
 //!    suspicious dynamic-linker injection variables (`DYLD_INSERT_LIBRARIES` / `LD_PRELOAD`),
 //!    and active remote-control / screen-capture processes before unlocking sensitive vaults.
@@ -37,7 +37,8 @@ pub enum RiskLevel {
 impl fmt::Display for RiskLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RiskLevel::Clean => write!(f, "CLEAN"),
+            // No findings is not proof of safety, so do not call it clean.
+            RiskLevel::Clean => write!(f, "NOTHING FOUND"),
             RiskLevel::Low => write!(f, "LOW"),
             RiskLevel::Medium => write!(f, "MEDIUM"),
             RiskLevel::High => write!(f, "HIGH"),

@@ -5,6 +5,8 @@
 - The web page no longer shows Turkish text when set to English.
 - In English, the "Scan My Computer" card and requests such as "generate key" now work instead of
   showing the help message.
+- Scans that find nothing no longer say "clean", and claims such as "100% offline" and
+  "zero-network" are gone from the program.
 
 ## 0.5.0
 

@@ -14,6 +14,8 @@ Hi Bob, see you tomorrow at 10:00.\r\n";
 
     let report = scan_eml_str(eml);
     assert_eq!(report.risk_level, RiskLevel::Clean);
+    // Shown to people: finding nothing is not a verdict.
+    assert_eq!(report.risk_level.to_string(), "NOTHING FOUND");
     assert_eq!(report.risk_score, 0);
     assert!(report.findings.is_empty());
 }

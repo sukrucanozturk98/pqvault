@@ -351,7 +351,7 @@
     </div>
 
     <div class="topbar-right">
-      <span class="pill pill-forest"><span class="dot"></span><span data-i18n="offline_pill">100% Çevrimdışı · 127.0.0.1</span></span>
+      <span class="pill pill-forest"><span class="dot"></span><span data-i18n="offline_pill">Yerel çalışır · 127.0.0.1</span></span>
       <span class="pill" id="ai-engine-pill" data-i18n="ai_local">AI: Yerel Motor</span>
       <span class="pill hidden" id="session-key-pill"></span>
       <div class="lang-inline">
@@ -384,12 +384,12 @@
           <button type="button" class="starter-card" id="start-wallet">
             <span class="starter-num" data-i18n="st3_n">03 · SOĞUK CÜZDAN</span>
             <strong data-i18n="st3_t">Seed Phrase / Gizli Metin</strong>
-            <span data-i18n="st3_s">Diske hiç yazmadan zırhlı metin üret veya çöz</span>
+            <span data-i18n="st3_s">Yazdırılabilir zırhlı metin üret veya çöz</span>
           </button>
           <button type="button" class="starter-card" id="start-guard">
             <span class="starter-num" data-i18n="st4_n">04 · PQGUARD</span>
             <strong data-i18n="st4_t">Bilgisayarımı / Maili Tara</strong>
-            <span data-i18n="st4_s">Sistem ön-kontrolü ve sahte e-posta analizi</span>
+            <span data-i18n="st4_s">Deneysel: basit sistem ve e-posta kontrolleri</span>
           </button>
         </div>
       </section>
@@ -407,7 +407,7 @@
       </form>
       <div class="composer-hint">
         <span data-i18n="hint_left">Önce ne yapmak istediğini söyle — dosya ve şifre alanı sohbetin içinde tek seferde açılır.</span>
-        <span data-i18n="hint_right">Sıfır bulut · Tüm işlemler 127.0.0.1 üzerinde</span>
+        <span data-i18n="hint_right">Deneysel · Dosyaların bu bilgisayarda işlenir</span>
       </div>
     </div>
   </footer>
@@ -420,7 +420,7 @@ const SESSION_TOKEN = "__PQV_SESSION_TOKEN__";
 
 const I18N = {
   tr: {
-    offline_pill: "100% Çevrimdışı · 127.0.0.1",
+    offline_pill: "Yerel çalışır · 127.0.0.1",
     ai_local: "AI: Yerel Motor",
     btn_new_chat: "Temizle",
     hero_kicker: "ADIM ADIM KONUŞARAK KASA & SAVUNMA",
@@ -431,16 +431,16 @@ const I18N = {
     st2_n: "02 · AÇ & YÜKSELT",
     st2_t: "Şifreli Dosya (.pqv) Aç veya Yükselt", st2_s: "Kilitli dosyanı çöz ya da Hibrit PQC'ye taşı",
     st3_n: "03 · SOĞUK CÜZDAN",
-    st3_t: "Seed Phrase / Gizli Metin", st3_s: "Diske hiç yazmadan zırhlı metin üret veya çöz",
+    st3_t: "Seed Phrase / Gizli Metin", st3_s: "Yazdırılabilir zırhlı metin üret veya çöz",
     st4_n: "04 · PQGUARD",
-    st4_t: "Bilgisayarımı / Maili Tara", st4_s: "Sistem ön-kontrolü ve sahte e-posta analizi",
+    st4_t: "Bilgisayarımı / Maili Tara", st4_s: "Deneysel: basit sistem ve e-posta kontrolleri",
     btn_send: "GÖNDER",
     hint_left: "Önce ne yapmak istediğini söyle — dosya ve şifre alanı sohbetin içinde tek seferde açılır.",
-    hint_right: "Sıfır bulut · Tüm işlemler 127.0.0.1 üzerinde",
+    hint_right: "Deneysel · Dosyaların bu bilgisayarda işlenir",
     placeholder: "Ne yapmak istersin? Örn: 'dosya şifrele', 'dosya aç', 'soğuk cüzdan', 'sistemimi tara'..."
   },
   en: {
-    offline_pill: "100% Offline · 127.0.0.1",
+    offline_pill: "Runs locally · 127.0.0.1",
     ai_local: "AI: Built-in",
     btn_new_chat: "Clear",
     hero_kicker: "GUIDED CONVERSATIONAL VAULT & DEFENSE",
@@ -451,12 +451,12 @@ const I18N = {
     st2_n: "02 · OPEN & UPGRADE",
     st2_t: "Unlock or Upgrade a .pqv File", st2_s: "Decrypt your file or migrate it to Hybrid PQC",
     st3_n: "03 · COLD WALLET",
-    st3_t: "Cold Wallet / Secret Text", st3_s: "Generate or unlock printable ASCII Armor in RAM",
+    st3_t: "Cold Wallet / Secret Text", st3_s: "Create or unlock printable ASCII Armor",
     st4_n: "04 · PQGUARD",
-    st4_t: "Scan My Computer / Email", st4_s: "Pre-flight host audit and offline phishing scan",
+    st4_t: "Scan My Computer / Email", st4_s: "Experimental: basic host and email checks",
     btn_send: "SEND",
     hint_left: "Tell me what you want first — the exact file drop & password card opens once inside chat.",
-    hint_right: "Zero cloud · Everything runs locally on 127.0.0.1",
+    hint_right: "Experimental · Your files are processed on this computer",
     placeholder: "What would you like to do? e.g. 'encrypt a file', 'decrypt file', 'cold wallet', 'scan host'..."
   }
 };
@@ -1054,8 +1054,8 @@ function openGuidedDecryptCard(engineTag = "") {
 function openGuidedWalletCard(initialMode = "encrypt", prefillArmor = "", engineTag = "") {
   const bubble = addBotTurn(
     lang === "tr"
-      ? "Soğuk cüzdan kurtarma kelimelerin veya gizli notun diske hiç yazılmadan yalnızca RAM'de işlenir:"
-      : "Your cold-wallet seed phrase or secret note is processed purely in RAM without touching disk:",
+      ? "PQVault gizli metnini diske yazmaz. Yine de deneysel bir araçtır: kurtarma kelimelerinin tek kopyası olarak kullanma."
+      : "PQVault does not write your secret text to disk. It is still experimental: do not make this the only copy of a seed phrase.",
     "",
     engineTag
   );
@@ -1188,6 +1188,8 @@ const SAMPLE_PHISH_EML_EN =
   'Authentication-Results: mx.mail; spf=fail; dkim=fail; dmarc=fail\r\n' +
   'Content-Disposition: attachment; filename="invoice_2026.pdf.exe"\r\n\r\n' +
   'Please enter your 12-word seed phrase at http://185.203.112.10/verify now.\r\n';
+// "clean" only means that nothing was found, so never show it as a verdict.
+const riskLabel = level => level === "clean" ? t("BULGU YOK", "NOTHING FOUND") : asciiUpper(level);
 const samplePhishEml = () => t(SAMPLE_PHISH_EML_TR, SAMPLE_PHISH_EML_EN);
 
 async function runHostGuardFlow() {
@@ -1198,15 +1200,15 @@ async function runHostGuardFlow() {
     const bubble = addBotTurn(
       rep.findings.length === 0
         ? (lang === "tr"
-            ? `Sistem ön-kontrolü tamamlandı: ${rep.checked_processes} çalışan süreç tarandı, şüpheli dinleyici veya kütüphane enjeksiyonu bulunmadı.`
-            : `Host check complete: ${rep.checked_processes} processes scanned, zero suspicious findings.`)
+            ? `Sistem ön-kontrolü tamamlandı: ${rep.checked_processes} süreç adına bakıldı, bilinen bir işaret bulunmadı. Bu basit bir kontroldür, güvende olduğun anlamına gelmez.`
+            : `Host check complete: ${rep.checked_processes} process names checked, no known signs found. This is a basic check and does not mean you are safe.`)
         : (lang === "tr"
             ? `Sistem ön-kontrolü (${rep.checked_processes} süreç): ${rep.findings.length} bulgu tespit edildi.`
             : `Host check (${rep.checked_processes} processes): ${rep.findings.length} finding(s).`),
       tone
     );
     const hdr = document.createElement("div");
-    hdr.innerHTML = `<span class="badge badge-${rep.risk_level}">${asciiUpper(rep.risk_level)}</span> <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);margin-left:6px">${rep.checked_processes} ${t("süreç", "processes")}</span>`;
+    hdr.innerHTML = `<span class="badge badge-${rep.risk_level}">${riskLabel(rep.risk_level)}</span> <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);margin-left:6px">${rep.checked_processes} ${t("süreç", "processes")}</span>`;
     bubble.appendChild(hdr);
     for (const f of rep.findings) {
       const fi = document.createElement("div"); fi.className = "finding-item";
@@ -1263,12 +1265,12 @@ async function runEmailScan(rawEml) {
     const tone = rep.risk_level === "clean" ? "forest" : (rep.risk_score >= 40 ? "vermilion" : "");
     const bubble = addBotTurn(
       rep.findings.length === 0
-        ? (lang === "tr" ? "E-posta temiz görünüyor: sahtecilik veya tehlikeli ek tespit edilmedi." : "Email looks clean.")
+        ? (lang === "tr" ? "Bilinen bir işaret bulunmadı. Bu basit kontrol birçok sahte e-postayı kaçırır; sonuca güvenip bağlantılara tıklama." : "No known signs found. This basic check misses many phishing emails, so do not rely on it before clicking links.")
         : (lang === "tr" ? `Dikkat! ${rep.findings.length} tehdit göstergesi yakalandı (Risk: ${rep.risk_score}/100):` : `Warning! ${rep.findings.length} phishing indicators found (${rep.risk_score}/100):`),
       tone
     );
     const hdr = document.createElement("div");
-    hdr.innerHTML = `<span class="badge badge-${rep.risk_level}">RISK ${rep.risk_score}/100 · ${asciiUpper(rep.risk_level)}</span>` +
+    hdr.innerHTML = `<span class="badge badge-${rep.risk_level}">RISK ${rep.risk_score}/100 · ${riskLabel(rep.risk_level)}</span>` +
       (rep.from ? ` <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-secondary);margin-left:6px">${escapeHtml(rep.from)}</span>` : "");
     bubble.appendChild(hdr);
     for (const f of rep.findings) {

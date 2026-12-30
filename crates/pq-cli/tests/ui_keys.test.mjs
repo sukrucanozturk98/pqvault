@@ -48,7 +48,7 @@ function loadPage() {
     "/api/secret-encrypt": () => ({ armor: "ARMOR" }),
     "/api/secret-decrypt": () => ({ suite: "s", secret: "SECRET TEXT" }),
     "/api/guard/check": () => ({ findings: page.findings, checked_processes: 3, risk_level: "clean" }),
-    "/api/guard/scan-email": () => ({ findings: page.findings, risk_score: 9, risk_level: "high", from: "x" }),
+    "/api/guard/scan-email": () => ({ findings: page.findings, risk_score: 9, risk_level: page.riskLevel || "high", from: "x" }),
     "/api/migrate": body => ({ output_b64: btoa(`sealed-to-${body.to_recipient_pqpub_json}`) }),
   };
   const fetch = async (path, init) => page.failing ? { ok: false, json: async () => ({ error: "boom" }) } : ({
@@ -57,7 +57,7 @@ function loadPage() {
   class FileReader { readAsArrayBuffer() { this.result = new ArrayBuffer(1); this.onload(); } }
   const api = new Function(
     "document", "window", "Blob", "URL", "fetch", "FileReader", "requestAnimationFrame", "confirm", "navigator",
-    `${script}; return { I18N, runKeygenFlow, openGuidedEncryptCard, openGuidedDecryptCard, openGuidedWalletCard, openGuidedEmailCard, runHostGuardFlow, runEmailScan };`,
+    `${script}; return { setLang, I18N, runKeygenFlow, openGuidedEncryptCard, openGuidedDecryptCard, openGuidedWalletCard, openGuidedEmailCard, runHostGuardFlow, runEmailScan };`,
   )(document, window, Blob, URL, fetch, FileReader, fn => fn(), () => { page.confirms++; return page.confirmAnswer; }, navigator);
   return Object.assign(page, api);
 }
@@ -146,6 +146,20 @@ test("every translated element has text in both languages", () => {
   for (const text of Object.values(I18N.en)) assert.doesNotMatch(text, TURKISH);
   for (const [tag, text] of [...body.matchAll(/<[^\/][^>]*>([^<]+)/g)].map(m => [m[0], m[1]])) {
     if (TURKISH.test(text)) assert.match(tag, /data-i18n=/, `untranslated: ${text}`);
+  }
+});
+
+test("a scan that finds nothing is not presented as safe", async () => {
+  for (const lang of ["tr", "en"]) {
+    const page = loadPage();
+    page.setLang(lang);
+    page.texts.length = 0;
+    page.riskLevel = "clean";
+    await page.runHostGuardFlow();
+    await page.runEmailScan("x");
+    const shown = page.texts.join("\n").replace(/<[^>]*>/g, " ");
+    assert.match(shown, lang === "tr" ? /BULGU YOK/ : /NOTHING FOUND/);
+    assert.doesNotMatch(shown, /clean|temiz/i);
   }
 });
 

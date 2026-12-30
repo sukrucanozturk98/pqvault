@@ -39,7 +39,7 @@ pub struct PreflightReport {
     pub findings: Vec<Finding>,
 }
 
-/// Runs a fast, 100% offline pre-flight host check before unlocking a sensitive vault:
+/// Runs a fast, local pre-flight host check before unlocking a sensitive vault:
 /// 1. Audits secret key (`.pqkey`) file permissions on Unix (must be `0600`).
 /// 2. Checks for suspicious dynamic-linker / runtime injection environment variables.
 /// 3. Notes active proxy environment variables.
@@ -78,7 +78,7 @@ pub fn run_preflight_check(key_path: Option<&Path>) -> PreflightReport {
                 code: "ENV_PROXY_ACTIVE".into(),
                 title: format!("Outbound proxy configured: {var}"),
                 detail: format!(
-                    "{var} is set. PQVault itself makes zero network calls, but verify your host environment."
+                    "{var} is set. PQVault itself makes no internet connections, but verify your host environment."
                 ),
             });
         }
