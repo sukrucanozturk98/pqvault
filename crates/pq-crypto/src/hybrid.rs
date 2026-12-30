@@ -23,6 +23,7 @@ use crate::format::{
     FORMAT_VERSION, HybridHeaderParams, InnerMetadata, PayloadKind, VaultHeader, encode_header_aad,
     pack_inner_payload, parse_envelope, unpack_inner_payload,
 };
+use crate::fsutil::write_new_file;
 use crate::password::DecryptedVault;
 use crate::suite::SuiteId;
 
@@ -90,12 +91,12 @@ impl HybridPublicKey {
         Ok((x_arr, ml_vec))
     }
 
+    /// Saves the public key. Fails with `AlreadyExists` instead of overwriting.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_string_pretty(self).map_err(|e| {
             VaultError::InvalidFormat(format!("failed to serialize public key: {e}"))
         })?;
-        fs::write(path, json)?;
-        Ok(())
+        write_new_file(path, json.as_bytes(), 0o644)
     }
 
     pub fn load_from_file(path: &Path) -> Result<Self> {
@@ -114,20 +115,13 @@ impl HybridSecretKey {
         self.public_key.fingerprint()
     }
 
+    /// Saves the secret key, created with `0600` permissions on Unix.
+    /// Fails with `AlreadyExists` instead of overwriting: a lost key means lost vaults.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
         let json = Zeroizing::new(serde_json::to_string_pretty(self).map_err(|e| {
             VaultError::InvalidFormat(format!("failed to serialize secret key: {e}"))
         })?);
-        fs::write(path, json.as_bytes())?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let perms = fs::Permissions::from_mode(0o600);
-            fs::set_permissions(path, perms)?;
-        }
-
-        Ok(())
+        write_new_file(path, json.as_bytes(), 0o600)
     }
 
     pub fn load_from_file(path: &Path) -> Result<Self> {
@@ -139,6 +133,22 @@ impl HybridSecretKey {
         }
         Ok(sk)
     }
+}
+
+/// Saves both halves of a keypair, or neither. Never overwrites an existing key file.
+pub fn save_keypair(
+    secret_key: &HybridSecretKey,
+    public_key: &HybridPublicKey,
+    secret_path: &Path,
+    public_path: &Path,
+) -> Result<()> {
+    secret_key.save_to_file(secret_path)?;
+    if let Err(e) = public_key.save_to_file(public_path) {
+        // We created this file just above, so removing it cannot lose an older key.
+        let _ = fs::remove_file(secret_path);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Generates a fresh hybrid Post-Quantum keypair (`X25519` + `ML-KEM-768`, NIST FIPS 203).

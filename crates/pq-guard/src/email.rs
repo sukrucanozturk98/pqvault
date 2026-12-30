@@ -322,7 +322,9 @@ fn extract_email_domain(header_val: &str) -> Option<String> {
 fn extract_attachment_filenames(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in raw.lines() {
-        let lower = line.to_lowercase();
+        // ASCII-only: `to_lowercase` can change byte lengths (e.g. 'İ'), and offsets found
+        // here are used to slice the original `line`.
+        let lower = line.to_ascii_lowercase();
         for marker in ["filename=", "name="] {
             if let Some(pos) = lower.find(marker) {
                 let rest = line[pos + marker.len()..].trim();

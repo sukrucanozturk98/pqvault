@@ -20,3 +20,5 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run tests
         run: cargo test --workspace
+      - name: Run UI key-handling tests
+        run: node --test crates/pq-cli/tests/ui_keys.test.mjs

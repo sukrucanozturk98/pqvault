@@ -14,6 +14,7 @@ No custom cryptographic algorithms are implemented. PQVault relies exclusively o
 - **Memory & Key Hygiene:** Derived keys, passwords, and decrypted secrets are wrapped in `zeroize::Zeroizing` so sensitive buffers are wiped from RAM on drop. Saved `.pqkey` secret keys are written with `0600` permissions on Unix.
 - **In-RAM Migration:** `pqvault migrate` re-encrypts vaults across suites purely in RAM without writing plaintext to disk.
 - **Archive Safety:** Directory extraction rejects path traversal (`..`, absolute paths, Windows prefixes) and symlinks/hardlinks.
+- **No Silent Overwrites:** Key generation never replaces a key file. Restoring a vault refuses existing paths and hidden top-level names unless `--force` / `--allow-hidden` is given, and never merges into an existing folder. Restored files are created with `0600` permissions on Unix.
 
 ---
 
@@ -23,7 +24,7 @@ No custom cryptographic algorithms are implemented. PQVault relies exclusively o
 2. **"Harvest Now, Decrypt Later" (Quantum threats):** Hybrid `X25519 + ML-KEM-768` protects public-key vaults against both classical and quantum adversaries; 256-bit `AES-256-GCM` maintains ~128-bit post-quantum security against Grover's algorithm.
 3. **Algorithm deprecation / AI cryptanalysis:** Versioned `.pqv` headers and `pqvault migrate` enable rapid upgrades if any algorithm weakens.
 4. **Silent tampering:** Any single-bit modification to either the header or ciphertext causes immediate authentication failure.
-5. **Server/API breaches:** PQVault has zero servers, zero telemetry, and zero network calls.
+5. **Server/API breaches:** PQVault has zero servers, zero telemetry, and makes no network calls by default. `pqvault ui --ollama` opts in to sending unrecognised chat messages to a model on `127.0.0.1:11434`. Cloud-hosted models are skipped and messages that look like a seed phrase, password, or key are withheld, but this is a heuristic: never type secrets into the chat box.
 
 ---
 

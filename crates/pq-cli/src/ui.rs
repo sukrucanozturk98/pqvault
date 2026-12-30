@@ -23,7 +23,9 @@ const INDEX_HTML_TEMPLATE: &str = include_str!("../assets/index.html");
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024; // 64 MiB cap
 
 /// Starts the 100% local (`127.0.0.1`) PQVault web UI with an ephemeral per-session CSRF token.
-pub fn run_ui_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
+///
+/// `ollama` opts in to forwarding otherwise unrecognised chat messages to a local model.
+pub fn run_ui_server(port: u16, ollama: bool) -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr)?;
 
@@ -44,7 +46,7 @@ pub fn run_ui_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
             Ok(stream) => {
                 let tok = Arc::clone(&session_token);
                 thread::spawn(move || {
-                    let _ = handle_connection(stream, &tok);
+                    let _ = handle_connection(stream, &tok, ollama);
                 });
             }
             Err(e) => eprintln!("[ui] connection error: {e}"),
@@ -54,7 +56,11 @@ pub fn run_ui_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn handle_connection(mut stream: TcpStream, expected_token: &str) -> std::io::Result<()> {
+fn handle_connection(
+    mut stream: TcpStream,
+    expected_token: &str,
+    ollama: bool,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
 
     let mut request_line = String::new();
@@ -127,7 +133,7 @@ fn handle_connection(mut stream: TcpStream, expected_token: &str) -> std::io::Re
         reader.read_exact(&mut body)?;
     }
 
-    match dispatch_api(path, &body) {
+    match dispatch_api(path, &body, ollama) {
         Ok(json) => write_json(&mut stream, 200, &json),
         Err(msg) => {
             let err_json = serde_json::json!({ "error": msg }).to_string();
@@ -261,7 +267,7 @@ struct KeygenResp {
     suite: String,
 }
 
-pub fn dispatch_api(path: &str, body: &[u8]) -> Result<String, String> {
+pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, String> {
     match path {
         "/api/keygen" => {
             let (sk, pk) = generate_hybrid_keypair();
@@ -559,7 +565,7 @@ pub fn dispatch_api(path: &str, body: &[u8]) -> Result<String, String> {
         }
 
         "/api/assistant/status" => {
-            let ollama_model = detect_local_ollama_model();
+            let ollama_model = ollama.then(detect_local_ollama_model).flatten();
             Ok(serde_json::json!({
                 "offline": true,
                 "engine": if let Some(ref m) = ollama_model {
@@ -576,7 +582,12 @@ pub fn dispatch_api(path: &str, body: &[u8]) -> Result<String, String> {
         "/api/assistant/plan" => {
             let req: AssistantPlanReq =
                 serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
-            let plan = plan_assistant_turn(&req);
+            let plan = plan_assistant_turn(&req, |r| {
+                if !ollama {
+                    return None;
+                }
+                try_ollama_plan(&detect_local_ollama_model()?, r)
+            });
             serde_json::to_string(&plan).map_err(|e| e.to_string())
         }
 
@@ -585,7 +596,7 @@ pub fn dispatch_api(path: &str, body: &[u8]) -> Result<String, String> {
 }
 
 /// Checks if a local Ollama instance is listening on `127.0.0.1:11434` (strictly loopback,
-/// fast 250ms timeout) and returns the first installed model name if available.
+/// fast 250ms timeout) and returns the first model that runs on this machine.
 fn detect_local_ollama_model() -> Option<String> {
     let addr: SocketAddr = "127.0.0.1:11434".parse().ok()?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(250)).ok()?;
@@ -599,16 +610,54 @@ fn detect_local_ollama_model() -> Option<String> {
     stream.read_to_string(&mut resp).ok()?;
     let body = resp.split("\r\n\r\n").nth(1)?;
     let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
-    parsed["models"]
-        .as_array()?
-        .first()?
-        .get("name")?
-        .as_str()
-        .map(String::from)
+    pick_local_model(&parsed)
+}
+
+/// Picks the first model that runs locally. Ollama also lists cloud models, which would
+/// relay the prompt to a remote server.
+fn pick_local_model(tags: &serde_json::Value) -> Option<String> {
+    tags["models"].as_array()?.iter().find_map(|m| {
+        let name = m["name"].as_str()?;
+        let is_remote = ["remote_host", "remote_model"]
+            .iter()
+            .any(|k| m[*k].as_str().is_some_and(|v| !v.is_empty()));
+        let tag = name.rsplit(':').next().unwrap_or(name);
+        (!is_remote && !tag.to_ascii_lowercase().ends_with("cloud")).then(|| name.to_string())
+    })
+}
+
+/// Heuristic: could this message contain a seed phrase, password, or key?
+/// Errs on the side of "yes"; the only cost is a built-in reply instead of a model reply.
+fn may_contain_secret(message: &str) -> bool {
+    // BIP-39 words are 3-8 ASCII letters. Numbering and punctuation between them is ignored.
+    let mut run = 0;
+    for word in message
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+    {
+        let seed_like = (3..=8).contains(&word.len()) && word.is_ascii();
+        run = if seed_like { run + 1 } else { 0 };
+        if run >= 6 {
+            return true;
+        }
+    }
+
+    // Passwords, hex keys, Base64: a long token, or one mixing letters with digits/symbols.
+    message.split_whitespace().any(|token| {
+        let token = token.trim_matches(|c: char| c.is_ascii_punctuation());
+        let len = token.chars().count();
+        len >= 24
+            || (len >= 6
+                && token.chars().any(char::is_alphabetic)
+                && token
+                    .chars()
+                    .any(|c| !c.is_alphabetic() && c != '\'' && c != '-'))
+    })
 }
 
 /// Queries local Ollama (`127.0.0.1:11434/api/generate`) purely for intent classification
-/// and natural reply phrasing. Passwords, secret keys, and file contents are NEVER sent.
+/// and natural reply phrasing. Receives the user's chat message, so callers must go through
+/// `plan_assistant_turn`, which withholds messages that may contain a secret.
 fn try_ollama_plan(model: &str, req: &AssistantPlanReq) -> Option<AssistantPlanResp> {
     let addr: SocketAddr = "127.0.0.1:11434".parse().ok()?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
@@ -616,7 +665,7 @@ fn try_ollama_plan(model: &str, req: &AssistantPlanReq) -> Option<AssistantPlanR
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
     let lang = req.lang.as_deref().unwrap_or("tr");
-    let attached = req.attached_filename.as_deref().unwrap_or("none");
+    let attached = req.attached_filename.is_some();
     let has_key = req.has_session_key.unwrap_or(false);
 
     let prompt = format!(
@@ -680,7 +729,12 @@ fn try_ollama_plan(model: &str, req: &AssistantPlanReq) -> Option<AssistantPlanR
     })
 }
 
-fn plan_assistant_turn(req: &AssistantPlanReq) -> AssistantPlanResp {
+/// Routes locally first. `ask_model` only sees messages the local router did not understand
+/// and that do not look like they contain a secret.
+fn plan_assistant_turn(
+    req: &AssistantPlanReq,
+    ask_model: impl FnOnce(&AssistantPlanReq) -> Option<AssistantPlanResp>,
+) -> AssistantPlanResp {
     // Fast-path exact ASCII armor paste detection — never send encrypted armor blocks to an LLM.
     if req
         .message
@@ -698,13 +752,11 @@ fn plan_assistant_turn(req: &AssistantPlanReq) -> AssistantPlanResp {
         };
     }
 
-    if let Some(model) = detect_local_ollama_model()
-        && let Some(plan) = try_ollama_plan(&model, req)
-    {
-        return plan;
+    let local = plan_intent_local(req);
+    if local.action != "help" || may_contain_secret(&req.message) {
+        return local;
     }
-
-    plan_intent_local(req)
+    ask_model(req).unwrap_or(local)
 }
 
 /// Deterministic, zero-dependency, 100% offline Turkish & English natural intent router.
@@ -958,7 +1010,7 @@ mod tests {
 
     #[test]
     fn test_ui_api_keygen_encrypt_inspect_decrypt_hybrid_flow() {
-        let kp_str = dispatch_api("/api/keygen", b"{}").unwrap();
+        let kp_str = dispatch_api("/api/keygen", b"{}", false).unwrap();
         let kp: serde_json::Value = serde_json::from_str(&kp_str).unwrap();
         let pk_json = kp["public_key_json"].as_str().unwrap();
         let sk_json = kp["secret_key_json"].as_str().unwrap();
@@ -971,7 +1023,7 @@ mod tests {
             "mode": "hybrid",
             "recipient_pqpub_json": pk_json
         });
-        let enc_str = dispatch_api("/api/encrypt", enc_req.to_string().as_bytes()).unwrap();
+        let enc_str = dispatch_api("/api/encrypt", enc_req.to_string().as_bytes(), false).unwrap();
         let enc: serde_json::Value = serde_json::from_str(&enc_str).unwrap();
         assert_eq!(enc["suite"].as_str().unwrap(), "x25519-mlkem768-aes256gcm");
         let pqv_b64 = enc["output_b64"].as_str().unwrap();
@@ -980,7 +1032,7 @@ mod tests {
             "data_b64": pqv_b64,
             "identity_pqkey_json": sk_json
         });
-        let dec_str = dispatch_api("/api/decrypt", dec_req.to_string().as_bytes()).unwrap();
+        let dec_str = dispatch_api("/api/decrypt", dec_req.to_string().as_bytes(), false).unwrap();
         let dec: serde_json::Value = serde_json::from_str(&dec_str).unwrap();
         assert_eq!(dec["filename"].as_str().unwrap(), "wallet_backup.txt");
         let restored = BASE64
@@ -991,15 +1043,19 @@ mod tests {
 
     #[test]
     fn test_ui_api_guard_endpoints() {
-        let host_str = dispatch_api("/api/guard/check", b"{}").unwrap();
+        let host_str = dispatch_api("/api/guard/check", b"{}", false).unwrap();
         let host: serde_json::Value = serde_json::from_str(&host_str).unwrap();
         assert!(host.get("risk_level").is_some());
 
         let eml_req = serde_json::json!({
             "raw_eml": "From: a@bank.com\r\nReply-To: b@evil.xyz\r\nAuthentication-Results: spf=fail; dmarc=fail\r\n\r\nClick http://1.2.3.4/login"
         });
-        let eml_str =
-            dispatch_api("/api/guard/scan-email", eml_req.to_string().as_bytes()).unwrap();
+        let eml_str = dispatch_api(
+            "/api/guard/scan-email",
+            eml_req.to_string().as_bytes(),
+            false,
+        )
+        .unwrap();
         let eml: serde_json::Value = serde_json::from_str(&eml_str).unwrap();
         assert!(eml["risk_score"].as_u64().unwrap() >= 70);
     }
@@ -1012,7 +1068,7 @@ mod tests {
             "lang": "tr"
         });
         let resp1: AssistantPlanResp = serde_json::from_str(
-            &dispatch_api("/api/assistant/plan", req1.to_string().as_bytes()).unwrap(),
+            &dispatch_api("/api/assistant/plan", req1.to_string().as_bytes(), false).unwrap(),
         )
         .unwrap();
         assert_eq!(resp1.action, "encrypt_hybrid");
@@ -1022,7 +1078,7 @@ mod tests {
             "lang": "tr"
         });
         let resp2: AssistantPlanResp = serde_json::from_str(
-            &dispatch_api("/api/assistant/plan", req2.to_string().as_bytes()).unwrap(),
+            &dispatch_api("/api/assistant/plan", req2.to_string().as_bytes(), false).unwrap(),
         )
         .unwrap();
         assert_eq!(resp2.action, "cold_wallet_encrypt");
@@ -1032,9 +1088,82 @@ mod tests {
             "lang": "tr"
         });
         let resp3: AssistantPlanResp = serde_json::from_str(
-            &dispatch_api("/api/assistant/plan", req3.to_string().as_bytes()).unwrap(),
+            &dispatch_api("/api/assistant/plan", req3.to_string().as_bytes(), false).unwrap(),
         )
         .unwrap();
         assert_eq!(resp3.action, "guard_host");
+    }
+
+    const SEED: &str = "abandon ability able about above absent absorb abstract";
+
+    fn plan_with_spy(message: &str) -> (AssistantPlanResp, bool) {
+        let req = AssistantPlanReq {
+            message: message.into(),
+            attached_filename: None,
+            has_session_key: None,
+            lang: Some("tr".into()),
+        };
+        let mut asked = false;
+        let resp = plan_assistant_turn(&req, |_| {
+            asked = true;
+            Some(AssistantPlanResp {
+                action: "chat".into(),
+                reply: "model".into(),
+                engine: "ollama:test".into(),
+            })
+        });
+        (resp, asked)
+    }
+
+    #[test]
+    fn test_secrets_never_reach_the_model() {
+        let numbered: String = SEED
+            .split(' ')
+            .enumerate()
+            .map(|(i, w)| format!("{}. {w}\n", i + 1))
+            .collect();
+        for msg in [
+            SEED.to_string(),
+            SEED.to_uppercase(),
+            SEED.replace(' ', ", "),
+            numbered,
+            format!("seed phrase sakla: {SEED}"),
+            "hunter2!".into(),
+            "Tr0ub4dor&3".into(),
+            "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318".into(),
+        ] {
+            let (resp, asked) = plan_with_spy(&msg);
+            assert!(!asked, "message was sent to the model: {msg}");
+            assert_eq!(resp.engine, "local");
+        }
+    }
+
+    #[test]
+    fn test_model_only_used_when_local_router_has_no_answer() {
+        assert!(!plan_with_spy("bu dosyayı şifrele").1);
+        let (resp, asked) = plan_with_spy("merhaba, nasılsın?");
+        assert!(asked);
+        assert_eq!(resp.engine, "ollama:test");
+    }
+
+    #[test]
+    fn test_cloud_models_are_never_picked() {
+        let tags = serde_json::json!({"models": [
+            {"name": "glm-4.6:cloud"},
+            {"name": "gpt-oss:120b-cloud"},
+            {"name": "renamed:latest", "remote_host": "https://ollama.com:443"},
+            {"name": "llama3.2:3b"}
+        ]});
+        assert_eq!(pick_local_model(&tags).as_deref(), Some("llama3.2:3b"));
+        let only_cloud = serde_json::json!({"models": [{"name": "glm-4.6:cloud"}]});
+        assert_eq!(pick_local_model(&only_cloud), None);
+    }
+
+    #[test]
+    fn test_ollama_is_reported_off_unless_enabled() {
+        let status = dispatch_api("/api/assistant/status", b"{}", false).unwrap();
+        let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(status["ollama_available"], false);
+        assert_eq!(status["engine"], "local");
     }
 }

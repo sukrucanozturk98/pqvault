@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use pq_crypto::{
-    HybridPublicKey, HybridSecretKey, InspectReport, KdfProfile, SuiteId, TargetCredential,
-    UnlockCredential, decrypt_file_hybrid_to_dir, decrypt_file_to_dir, decrypt_secret_text,
-    decrypt_secret_text_hybrid, encrypt_path_hybrid_to_file, encrypt_path_to_file,
-    encrypt_secret_text_armor, encrypt_secret_text_hybrid_armor, generate_hybrid_keypair,
-    inspect_file, migrate_file,
+    HybridPublicKey, HybridSecretKey, InspectReport, KdfProfile, RestoreOptions, SuiteId,
+    TargetCredential, UnlockCredential, decrypt_file_hybrid_to_dir_with, decrypt_file_to_dir_with,
+    decrypt_secret_text, decrypt_secret_text_hybrid, encrypt_path_hybrid_to_file,
+    encrypt_path_to_file, encrypt_secret_text_armor, encrypt_secret_text_hybrid_armor,
+    generate_hybrid_keypair, inspect_file, migrate_file, save_keypair,
 };
 use pq_guard::{EmailScanReport, PreflightReport, run_preflight_check, scan_eml_file};
 use zeroize::Zeroizing;
@@ -61,6 +61,12 @@ enum Commands {
         /// Path to your `.pqkey` hybrid Post-Quantum secret key (for hybrid vaults)
         #[arg(short, long)]
         identity: Option<PathBuf>,
+        /// Replace an existing file (existing folders are never replaced)
+        #[arg(long)]
+        force: bool,
+        /// Allow restoring an item whose name starts with a dot, such as `.env`
+        #[arg(long)]
+        allow_hidden: bool,
     },
 
     /// Encrypt a cold-wallet seed phrase or secret note into printable ASCII Armor
@@ -126,6 +132,10 @@ enum Commands {
         /// Localhost port to bind (defaults to 7878)
         #[arg(short, long, default_value_t = 7878)]
         port: u16,
+        /// Let a local Ollama model answer chat messages the built-in router does not
+        /// understand. Those messages leave PQVault, so this is off by default.
+        #[arg(long)]
+        ollama: bool,
     },
 }
 
@@ -247,8 +257,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let (sk, pk) = generate_hybrid_keypair();
             let sk_path = PathBuf::from(format!("{}.pqkey", output.display()));
             let pk_path = PathBuf::from(format!("{}.pqpub", output.display()));
-            sk.save_to_file(&sk_path)?;
-            pk.save_to_file(&pk_path)?;
+            save_keypair(&sk, &pk, &sk_path, &pk_path)?;
             let fp = pk.fingerprint()?;
             println!("Generated Hybrid Post-Quantum Keypair (X25519 + ML-KEM-768):");
             println!("  Public Key  (shareable) : {}", pk_path.display());
@@ -290,7 +299,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input,
             output_dir,
             identity,
+            force,
+            allow_hidden,
         } => {
+            let options = RestoreOptions {
+                overwrite: force,
+                allow_hidden,
+            };
             let report = inspect_file(&input)?;
             match report.header.suite {
                 SuiteId::X25519MlKem768Aes256Gcm => {
@@ -298,13 +313,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "This vault uses Hybrid PQC (X25519 + ML-KEM-768). Please pass `--identity <your.pqkey>`.",
                     )?;
                     let sk = HybridSecretKey::load_from_file(&sk_path)?;
-                    let (kind, restored) = decrypt_file_hybrid_to_dir(&input, &output_dir, &sk)?;
+                    let (kind, restored) =
+                        decrypt_file_hybrid_to_dir_with(&input, &output_dir, &sk, options)?;
                     println!("Decrypted ({kind:?}) -> {}", restored.display());
                 }
                 SuiteId::Argon2idAes256Gcm => {
                     let pass = prompt_password("Parola (Password): ")?;
                     let (kind, restored) =
-                        decrypt_file_to_dir(&input, &output_dir, pass.as_bytes())?;
+                        decrypt_file_to_dir_with(&input, &output_dir, pass.as_bytes(), options)?;
                     println!("Decrypted ({kind:?}) -> {}", restored.display());
                 }
             }
@@ -449,8 +465,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             chat::run_chat()?;
         }
 
-        Commands::Ui { port } => {
-            ui::run_ui_server(port)?;
+        Commands::Ui { port, ollama } => {
+            ui::run_ui_server(port, ollama)?;
         }
     }
 

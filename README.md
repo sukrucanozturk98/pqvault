@@ -11,7 +11,7 @@ PQVault is designed to protect sensitive data against long-term **"Harvest Now, 
 
 ## Features (v0.4)
 
-- **100% Offline Guided Conversational UI (`pqvault ui`):** Single-screen Swiss Archival Minimalism interface with guided step cards (drag-and-drop file encryption/decryption, cold-wallet ASCII Armor, auto Hybrid PQC keygen/migrate, PQGuard live defense) and an optional local Ollama (`127.0.0.1:11434`) intent bridge that never sees passwords, keys, or file contents — bound strictly to `127.0.0.1` with ephemeral per-session CSRF token and strict CSP.
+- **100% Offline Guided Conversational UI (`pqvault ui`):** Single-screen Swiss Archival Minimalism interface with guided step cards (drag-and-drop file encryption/decryption, cold-wallet ASCII Armor, auto Hybrid PQC keygen/migrate, PQGuard live defense) and an opt-in local Ollama (`127.0.0.1:11434`) bridge (`pqvault ui --ollama`, off by default) that only receives chat messages the built-in router does not understand — bound strictly to `127.0.0.1` with ephemeral per-session CSRF token and strict CSP.
 - **Hybrid Post-Quantum Public-Key Encryption:** `X25519` + `ML-KEM-768` *(NIST FIPS 203)* + `HKDF-SHA-256` + `AES-256-GCM` with short out-of-band key fingerprints (`XXXX-XXXX-XXXX`).
 - **Quantum-Resistant Password Suite:** `Argon2id` (64 MiB Standard / 256 MiB Paranoid) + `AES-256-GCM`.
 - **Crypto-Agile In-RAM Migration (`migrate`):** Upgrade existing vaults between suites or keys purely in RAM — plaintext never touches disk.
@@ -40,6 +40,8 @@ cargo run -- inspect ./secret.pdf.pqv
 
 # Decrypt back to original file/folder
 cargo run -- decrypt ./secret.pdf.pqv --identity alice.pqkey -o ./restored
+
+# Existing files are never replaced without --force; names like `.env` need --allow-hidden
 
 # Crypto-agile upgrade: migrate a password vault -> Hybrid PQC purely in RAM
 cargo run -- migrate ./old.pqv -o ./upgraded.pqv --to-recipient alice.pqpub

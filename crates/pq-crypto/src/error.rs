@@ -27,6 +27,12 @@ pub enum VaultError {
     #[error("unsafe archive entry path rejected: {0}")]
     UnsafeArchivePath(String),
 
+    #[error("refusing to overwrite existing path: {0}")]
+    AlreadyExists(String),
+
+    #[error("refusing to restore hidden item '{0}' (it could replace shell or SSH configuration)")]
+    HiddenName(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

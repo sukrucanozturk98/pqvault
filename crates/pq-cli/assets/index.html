@@ -549,6 +549,35 @@ function genCryptoPassphrase() {
   return out;
 }
 
+// Fingerprints of generated keys whose .pqkey has not been downloaded yet.
+const unsavedKeys = new Set();
+
+async function newSessionKeypair() {
+  const kp = await apiPost("/api/keygen", {});
+  unsavedKeys.add(kp.fingerprint);
+  sessionKeypair = kp;
+  updateSessionKeyPill();
+  return kp;
+}
+// Buttons must pass the keypair they were created for: sessionKeypair can change later.
+function downloadSecretKey(kp) {
+  downloadBytes(new TextEncoder().encode(kp.secret_key_json), `pqvault_secret_${kp.fingerprint}.pqkey`, "application/json");
+  unsavedKeys.delete(kp.fingerprint);
+}
+function downloadPublicKey(kp) {
+  downloadBytes(new TextEncoder().encode(kp.public_key_json), `pqvault_public_${kp.fingerprint}.pqpub`, "application/json");
+}
+function downloadSealedFile(kp, b64, filename) {
+  if (unsavedKeys.has(kp.fingerprint)) {
+    toast(lang === "tr" ? "Önce .pqkey gizli anahtarını indir: onsuz bu dosya bir daha açılamaz!" : "Download the .pqkey secret key first: this file cannot be opened without it!");
+    return;
+  }
+  downloadBytes(base64ToBytes(b64), filename);
+}
+window.addEventListener("beforeunload", e => {
+  if (unsavedKeys.size > 0) { e.preventDefault(); e.returnValue = ""; }
+});
+
 function updateSessionKeyPill() {
   const el = document.getElementById("session-key-pill");
   if (sessionKeypair) {
@@ -746,15 +775,12 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
       try {
         const b64 = await readFileAsBase64(chosenFile);
         if (mode === "hybrid") {
-          if (!sessionKeypair) {
-            sessionKeypair = await apiPost("/api/keygen", {});
-            updateSessionKeyPill();
-          }
+          const kp = sessionKeypair || await newSessionKeypair();
           const resp = await apiPost("/api/encrypt", {
             filename: chosenFile.name,
             data_b64: b64,
             mode: "hybrid",
-            recipient_pqpub_json: sessionKeypair.public_key_json,
+            recipient_pqpub_json: kp.public_key_json,
             armor: false
           });
           card.classList.add("completed");
@@ -766,17 +792,17 @@ function openGuidedEncryptCard(defaultMode = "password", engineTag = "") {
           );
           const meta = document.createElement("div");
           meta.className = "meta-line ok";
-          meta.textContent = `Dosya: ${resp.output_filename} (${resp.total_bytes} bytes)\nSuite: ${resp.suite} · Parmak İzi: ${sessionKeypair.fingerprint}\nSHA-256: ${resp.sha256}`;
+          meta.textContent = `Dosya: ${resp.output_filename} (${resp.total_bytes} bytes)\nSuite: ${resp.suite} · Parmak İzi: ${kp.fingerprint}\nSHA-256: ${resp.sha256}`;
           const row = document.createElement("div"); row.className = "action-row";
           const b1 = document.createElement("button"); b1.className = "btn btn-ink";
           b1.textContent = `⬇ ${resp.output_filename} İndir`;
-          b1.onclick = () => downloadBytes(base64ToBytes(resp.output_b64), resp.output_filename);
+          b1.onclick = () => downloadSealedFile(kp, resp.output_b64, resp.output_filename);
           const b2 = document.createElement("button"); b2.className = "btn btn-vermilion";
           b2.textContent = lang === "tr" ? "⬇ gizli_anahtarim.pqkey (SAKLA)" : "⬇ secret_key.pqkey (KEEP SAFE)";
-          b2.onclick = () => downloadBytes(new TextEncoder().encode(sessionKeypair.secret_key_json), "pqvault_secret.pqkey", "application/json");
+          b2.onclick = () => downloadSecretKey(kp);
           const b3 = document.createElement("button"); b3.className = "btn btn-sm";
           b3.textContent = "⬇ .pqpub";
-          b3.onclick = () => downloadBytes(new TextEncoder().encode(sessionKeypair.public_key_json), "pqvault_public.pqpub", "application/json");
+          b3.onclick = () => downloadPublicKey(kp);
           row.append(b1, b2, b3);
           okB.append(meta, row);
         } else {
@@ -969,15 +995,12 @@ function openGuidedDecryptCard(engineTag = "") {
           prog.querySelector(".p-lbl").textContent = lang === "tr" ? "RAM içinde X25519 + ML-KEM-768 standardına yükseltiliyor..." : "Migrating to X25519 + ML-KEM-768 in RAM...";
           withBtnBusy(btnMig, prog, async () => {
             try {
-              if (!sessionKeypair) {
-                sessionKeypair = await apiPost("/api/keygen", {});
-                updateSessionKeyPill();
-              }
+              const kp = sessionKeypair || await newSessionKeypair();
               const m = await apiPost("/api/migrate", {
                 data_b64: chosenB64,
                 from_password: dPass.value,
                 to_mode: "hybrid",
-                to_recipient_pqpub_json: sessionKeypair.public_key_json,
+                to_recipient_pqpub_json: kp.public_key_json,
                 output_armor: false
               });
               card.classList.add("completed");
@@ -988,10 +1011,10 @@ function openGuidedDecryptCard(engineTag = "") {
               const row = document.createElement("div"); row.className = "action-row";
               const b1 = document.createElement("button"); b1.className = "btn btn-ink";
               b1.textContent = `⬇ ${chosenName}.upgraded.pqv İndir`;
-              b1.onclick = () => downloadBytes(base64ToBytes(m.output_b64), `${chosenName}.upgraded.pqv`);
+              b1.onclick = () => downloadSealedFile(kp, m.output_b64, `${chosenName}.upgraded.pqv`);
               const b2 = document.createElement("button"); b2.className = "btn btn-vermilion";
               b2.textContent = "⬇ gizli_anahtarim.pqkey (SAKLA)";
-              b2.onclick = () => downloadBytes(new TextEncoder().encode(sessionKeypair.secret_key_json), "pqvault_secret.pqkey", "application/json");
+              b2.onclick = () => downloadSecretKey(kp);
               row.append(b1, b2);
               okB.appendChild(row);
               scrollBottom();
@@ -1241,18 +1264,17 @@ async function runEmailScan(rawEml) {
 async function runKeygenFlow(replyText) {
   setProgress(true);
   try {
-    sessionKeypair = await apiPost("/api/keygen", {});
-    updateSessionKeyPill();
+    const kp = await newSessionKeypair();
     const bubble = addBotTurn(replyText, "forest");
     const fpRow = document.createElement("div");
-    fpRow.innerHTML = `<span class="step-label">ANAHTAR PARMAK İZİ: </span><span class="fp-pill">${escapeHtml(sessionKeypair.fingerprint)}</span>`;
+    fpRow.innerHTML = `<span class="step-label">ANAHTAR PARMAK İZİ: </span><span class="fp-pill">${escapeHtml(kp.fingerprint)}</span>`;
     const row = document.createElement("div"); row.className = "action-row";
     const d1 = document.createElement("button"); d1.className = "btn btn-vermilion btn-sm";
     d1.textContent = "⬇ gizli_anahtarim.pqkey (SAKLA)";
-    d1.onclick = () => downloadBytes(new TextEncoder().encode(sessionKeypair.secret_key_json), "pqvault_secret.pqkey", "application/json");
+    d1.onclick = () => downloadSecretKey(kp);
     const d2 = document.createElement("button"); d2.className = "btn btn-forest btn-sm";
     d2.textContent = "⬇ acik_anahtarim.pqpub (Paylaşılabilir)";
-    d2.onclick = () => downloadBytes(new TextEncoder().encode(sessionKeypair.public_key_json), "pqvault_public.pqpub", "application/json");
+    d2.onclick = () => downloadPublicKey(kp);
     row.append(d1, d2);
     bubble.append(fpRow, row);
     scrollBottom();
@@ -1333,6 +1355,9 @@ document.getElementById("start-wallet").onclick = () => submitMessage(lang === "
 document.getElementById("start-guard").onclick = () => submitMessage(lang === "tr" ? "Bilgisayarımı kontrol et" : "Scan my computer");
 
 document.getElementById("btn-clear").onclick = () => {
+  if (unsavedKeys.size > 0 && !confirm(lang === "tr"
+    ? "İndirilmemiş gizli anahtarın var. Temizlersen o anahtarla mühürlenen dosyalar bir daha açılamayabilir. Devam edilsin mi?"
+    : "You have a secret key you have not downloaded. If you clear now, files sealed with it may never open again. Continue?")) return;
   const hero = document.getElementById("welcome-hero");
   stream.innerHTML = "";
   stream.appendChild(hero);

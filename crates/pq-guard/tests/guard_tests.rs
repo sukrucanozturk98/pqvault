@@ -93,3 +93,20 @@ fn test_preflight_runs_and_audits_key_permissions() {
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 }
+
+#[test]
+fn test_attachment_after_length_changing_unicode_is_detected() {
+    // 'İ' grows from 2 to 3 bytes when lowercased, 'ẞ' shrinks from 3 to 2.
+    for prefix in ["İ", "İİİİİ", "İİİİİİİİİİİİİİİİ", "ẞẞẞẞẞ", "Ⱥ"]
+    {
+        for tail in ["filename=a.exe", "FileName=\"a.exe\"; size=1", "filename="] {
+            let eml = format!("From: a@example.com\r\n\r\n{prefix} {tail}");
+            let report = scan_eml_str(&eml);
+            let flagged = report
+                .findings
+                .iter()
+                .any(|f| f.code == "EMAIL_DANGEROUS_ATTACHMENT");
+            assert_eq!(flagged, tail.contains(".exe"), "input: {eml:?}");
+        }
+    }
+}

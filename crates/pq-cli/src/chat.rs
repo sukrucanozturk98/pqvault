@@ -5,7 +5,7 @@ use pq_crypto::{
     HybridPublicKey, HybridSecretKey, KdfProfile, SuiteId, TargetCredential, UnlockCredential,
     decrypt_file_hybrid_to_dir, decrypt_file_to_dir, decrypt_secret_text,
     encrypt_path_hybrid_to_file, encrypt_path_to_file, encrypt_secret_text_armor,
-    generate_hybrid_keypair, inspect_file, migrate_file,
+    generate_hybrid_keypair, inspect_file, migrate_file, save_keypair,
 };
 use pq_guard::{run_preflight_check, scan_eml_file};
 use zeroize::Zeroizing;
@@ -105,18 +105,14 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
             let (sk, pk) = generate_hybrid_keypair();
             let sk_path = PathBuf::from(format!("{prefix}.pqkey"));
             let pk_path = PathBuf::from(format!("{prefix}.pqpub"));
-            match (
-                sk.save_to_file(&sk_path),
-                pk.save_to_file(&pk_path),
-                pk.fingerprint(),
-            ) {
-                (Ok(()), Ok(()), Ok(fp)) => {
+            match (save_keypair(&sk, &pk, &sk_path, &pk_path), pk.fingerprint()) {
+                (Ok(()), Ok(fp)) => {
                     println!("[Basarili] Hibrit Post-Kuantum Anahtar Cifti (X25519 + ML-KEM-768):");
                     println!("  Acik Anahtar (paylasilabilir) : {}", pk_path.display());
                     println!("  Gizli Anahtar (SAKLAYIN)      : {}", sk_path.display());
                     println!("  Anahtar Parmak Izi            : {fp}");
                 }
-                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => eprintln!("[Hata] {e}"),
+                (Err(e), _) | (_, Err(e)) => eprintln!("[Hata] {e}"),
             }
             continue;
         }

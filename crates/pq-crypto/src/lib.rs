@@ -12,12 +12,14 @@
 pub mod archive;
 pub mod error;
 pub mod format;
+mod fsutil;
 pub mod hybrid;
 pub mod migrate;
 pub mod password;
 pub mod suite;
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
@@ -29,7 +31,7 @@ pub use format::{
 };
 pub use hybrid::{
     HybridPublicKey, HybridSecretKey, decrypt_with_secret_key, encrypt_with_public_key,
-    generate_hybrid_keypair,
+    generate_hybrid_keypair, save_keypair,
 };
 pub use migrate::{MigrateReport, TargetCredential, UnlockCredential, migrate_bytes, migrate_file};
 pub use password::{DecryptedVault, KdfProfile, decrypt_with_password, encrypt_with_password};
@@ -113,9 +115,22 @@ fn read_input_path(input_path: &Path) -> Result<(String, PayloadKind, Zeroizing<
     }
 }
 
+/// Controls what restoring a vault to disk may do.
+///
+/// Anyone holding a public key can create a vault with an arbitrary name inside, so the
+/// default refuses to replace existing paths or to create hidden top-level items.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RestoreOptions {
+    /// Replace an existing regular file. Existing directories are never replaced or merged.
+    pub overwrite: bool,
+    /// Allow a restored top-level name starting with `.` (such as `.env`).
+    pub allow_hidden: bool,
+}
+
 fn write_restored_vault(
     vault: DecryptedVault,
     output_dir: &Path,
+    options: RestoreOptions,
 ) -> Result<(PayloadKind, PathBuf)> {
     let safe_name = Path::new(&vault.metadata.name)
         .file_name()
@@ -123,15 +138,34 @@ fn write_restored_vault(
         .filter(|n| !n.is_empty() && *n != "." && *n != "..")
         .unwrap_or("restored_item");
 
+    if safe_name.starts_with('.') && !options.allow_hidden {
+        return Err(VaultError::HiddenName(safe_name.escape_debug().to_string()));
+    }
+
     fs::create_dir_all(output_dir)?;
     let restored_path = output_dir.join(safe_name);
 
     match vault.header.payload_kind {
         PayloadKind::File | PayloadKind::SecretText => {
-            fs::write(&restored_path, &*vault.data)?;
+            if options.overwrite {
+                fsutil::replace_file(&restored_path, &vault.data, 0o600)?;
+            } else {
+                fsutil::write_new_file(&restored_path, &vault.data, 0o600)?;
+            }
         }
         PayloadKind::Directory => {
-            archive::unpack_directory(&vault.data, &restored_path)?;
+            // `create_dir` fails on any existing entry, so nothing can be merged into.
+            fs::create_dir(&restored_path).map_err(|e| match e.kind() {
+                ErrorKind::AlreadyExists => {
+                    VaultError::AlreadyExists(restored_path.display().to_string())
+                }
+                _ => e.into(),
+            })?;
+            if let Err(e) = archive::unpack_directory(&vault.data, &restored_path) {
+                // Only removes the directory created just above.
+                let _ = fs::remove_dir_all(&restored_path);
+                return Err(e);
+            }
         }
     }
 
@@ -169,10 +203,20 @@ pub fn decrypt_file_to_dir(
     output_dir: &Path,
     password: &[u8],
 ) -> Result<(PayloadKind, PathBuf)> {
+    decrypt_file_to_dir_with(input_path, output_dir, password, RestoreOptions::default())
+}
+
+/// Like [`decrypt_file_to_dir`], with explicit [`RestoreOptions`].
+pub fn decrypt_file_to_dir_with(
+    input_path: &Path,
+    output_dir: &Path,
+    password: &[u8],
+    options: RestoreOptions,
+) -> Result<(PayloadKind, PathBuf)> {
     let raw_input = fs::read(input_path)?;
     let envelope = decode_auto(&raw_input)?;
     let vault = decrypt_with_password(&envelope, password)?;
-    write_restored_vault(vault, output_dir)
+    write_restored_vault(vault, output_dir, options)
 }
 
 /// Decrypts a hybrid Post-Quantum `.pqv` file using the recipient's `.pqkey` secret key.
@@ -181,10 +225,25 @@ pub fn decrypt_file_hybrid_to_dir(
     output_dir: &Path,
     secret_key: &HybridSecretKey,
 ) -> Result<(PayloadKind, PathBuf)> {
+    decrypt_file_hybrid_to_dir_with(
+        input_path,
+        output_dir,
+        secret_key,
+        RestoreOptions::default(),
+    )
+}
+
+/// Like [`decrypt_file_hybrid_to_dir`], with explicit [`RestoreOptions`].
+pub fn decrypt_file_hybrid_to_dir_with(
+    input_path: &Path,
+    output_dir: &Path,
+    secret_key: &HybridSecretKey,
+    options: RestoreOptions,
+) -> Result<(PayloadKind, PathBuf)> {
     let raw_input = fs::read(input_path)?;
     let envelope = decode_auto(&raw_input)?;
     let vault = decrypt_with_secret_key(&envelope, secret_key)?;
-    write_restored_vault(vault, output_dir)
+    write_restored_vault(vault, output_dir, options)
 }
 
 /// Inspects a `.pqv` or ASCII-armored file on disk without requiring a password or key.
