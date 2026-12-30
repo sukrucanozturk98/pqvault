@@ -77,9 +77,10 @@ jobs:
           page=$!
           curl -s --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:7879/ > page.html
           kill $page
-          tr -d '\r' < page.html | diff - ../crates/pq-cli/assets/index.html | grep '^[<>]' | tee changed.txt
+          { diff page.html ../crates/pq-cli/assets/index.html || true; } | grep '^[<>]' > changed.txt
           # Only the line with the per-run token may differ.
           test "$(wc -l < changed.txt)" -eq 2
+          test "$(grep -c 'const SESSION_TOKEN = ' changed.txt)" -eq 2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.FOLDER }}
