@@ -1,5 +1,4 @@
 use std::env;
-use std::fs;
 use std::path::Path;
 use std::process::Command;
 
@@ -84,7 +83,7 @@ pub fn run_preflight_check(key_path: Option<&Path>) -> PreflightReport {
         }
     }
 
-    // 4. Running process heuristic scan (Unix `ps -eo comm`)
+    // 4. Running process heuristic scan (`ps`, or `tasklist` on Windows)
     let checked_processes = scan_running_processes(&mut findings);
 
     let risk_level = findings
@@ -105,7 +104,7 @@ pub fn check_key_permissions(path: &Path, findings: &mut Vec<Finding>) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(path) {
+        if let Ok(meta) = std::fs::metadata(path) {
             let mode = meta.permissions().mode() & 0o777;
             if mode & 0o077 != 0 {
                 findings.push(Finding {
@@ -123,55 +122,76 @@ pub fn check_key_permissions(path: &Path, findings: &mut Vec<Finding>) {
         }
     }
     #[cfg(not(unix))]
-    {
-        let _ = (path, findings);
+    findings.push(Finding {
+        severity: RiskLevel::Low,
+        code: "KEY_PERMISSIONS_NOT_CHECKED".into(),
+        title: "Who can read the key file was not checked".into(),
+        detail: format!(
+            "This check is not available on Windows. Look at Properties > Security of '{}'.",
+            path.display()
+        ),
+    });
+}
+
+/// Names of running programs, or nothing if they cannot be listed.
+fn running_process_names() -> Vec<String> {
+    #[cfg(windows)]
+    let mut command = {
+        // A full path, so a program of the same name in the current folder is never run.
+        let root = env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let mut c = Command::new(Path::new(&root).join("System32").join("tasklist.exe"));
+        c.args(["/fo", "csv", "/nh"]);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut c = Command::new("ps");
+        c.args(["-eo", "comm="]);
+        c
+    };
+
+    let Ok(output) = command.output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
     }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        // Windows prints `"name.exe","1234",...`; elsewhere the line is the name.
+        .map(|line| match line.strip_prefix('"') {
+            Some(rest) if cfg!(windows) => rest.split('"').next().unwrap_or(""),
+            _ => line.trim(),
+        })
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn scan_running_processes(findings: &mut Vec<Finding>) -> usize {
-    #[cfg(unix)]
-    {
-        let Ok(output) = Command::new("ps").args(["-eo", "comm"]).output() else {
-            return 0;
-        };
-        if !output.status.success() {
-            return 0;
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut count = 0usize;
-        let mut matched: Vec<&str> = Vec::new();
+    let names = running_process_names();
+    let mut matched: Vec<&str> = Vec::new();
 
-        for line in stdout.lines().skip(1) {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            count += 1;
-            let base = Path::new(trimmed)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(trimmed)
-                .to_lowercase();
+    for name in &names {
+        let base = Path::new(name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(name)
+            .to_lowercase();
 
-            for (needle, desc) in WATCHED_PROCESS_NAMES {
-                if (base == *needle || base.contains(needle)) && !matched.contains(needle) {
-                    matched.push(needle);
-                    findings.push(Finding {
-                        severity: RiskLevel::Medium,
-                        code: "HOST_WATCHED_PROCESS".into(),
-                        title: format!("Active monitoring/remote tool detected: {needle}"),
-                        detail: format!(
-                            "{desc} ('{trimmed}'). Close screen-sharing or capture tools before unlocking cold-wallet secrets."
-                        ),
-                    });
-                }
+        for (needle, desc) in WATCHED_PROCESS_NAMES {
+            if base.contains(needle) && !matched.contains(needle) {
+                matched.push(needle);
+                findings.push(Finding {
+                    severity: RiskLevel::Medium,
+                    code: "HOST_WATCHED_PROCESS".into(),
+                    title: format!("Active monitoring/remote tool detected: {needle}"),
+                    detail: format!(
+                        "{desc} ('{name}'). Close screen-sharing or capture tools before unlocking cold-wallet secrets."
+                    ),
+                });
             }
         }
-        count
     }
-    #[cfg(not(unix))]
-    {
-        let _ = findings;
-        0
-    }
+    names.len()
 }

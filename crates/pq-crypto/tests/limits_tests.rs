@@ -4,10 +4,14 @@ use std::fs;
 
 use pq_crypto::archive::UnpackLimits;
 use pq_crypto::format::parse_envelope;
+#[cfg(unix)]
 use pq_crypto::{
-    EncryptOptions, KdfProfile, PayloadKind, VaultError, archive, decrypt_with_password,
-    encrypt_path_hybrid_to_file, encrypt_path_hybrid_to_file_with, encrypt_with_password,
-    format::encode_header_aad, generate_hybrid_keypair,
+    EncryptOptions, encrypt_path_hybrid_to_file, encrypt_path_hybrid_to_file_with,
+    generate_hybrid_keypair,
+};
+use pq_crypto::{
+    KdfProfile, PayloadKind, VaultError, archive, decrypt_with_password, encrypt_with_password,
+    format::encode_header_aad,
 };
 use tempfile::tempdir;
 
@@ -223,4 +227,24 @@ fn test_sparse_entry_cannot_claim_huge_size() {
     let result = archive::unpack_directory(&huge, dir.path());
     assert!(matches!(result, Err(VaultError::ArchiveTooLarge(_))));
     assert!(!dir.path().join("disk.img").exists());
+}
+
+/// Junctions are links to folders that any Windows user can create.
+#[cfg(windows)]
+#[test]
+fn test_junctions_in_folder_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (outside, project) = (dir.path().join("outside"), dir.path().join("project"));
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("secret.txt"), b"secret").unwrap();
+    std::fs::create_dir(&project).unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([project.join("link"), outside])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+
+    let result = archive::pack_directory(&project);
+    assert!(matches!(result, Err(VaultError::SymlinkInSource(_))));
 }

@@ -1211,13 +1211,14 @@ async function runHostGuardFlow() {
     const rep = await apiPost("/api/guard/check", {});
     const tone = rep.risk_level === "clean" ? "forest" : (rep.risk_level === "high" || rep.risk_level === "critical" ? "vermilion" : "");
     const bubble = addBotTurn(
-      rep.findings.length === 0
+      (rep.findings.length === 0
         ? (lang === "tr"
             ? `Sistem ön-kontrolü tamamlandı: ${rep.checked_processes} süreç adına bakıldı, bilinen bir işaret bulunmadı. Bu basit bir kontroldür, güvende olduğun anlamına gelmez.`
             : `Host check complete: ${rep.checked_processes} process names checked, no known signs found. This is a basic check and does not mean you are safe.`)
         : (lang === "tr"
             ? `Sistem ön-kontrolü (${rep.checked_processes} süreç): ${rep.findings.length} bulgu tespit edildi.`
-            : `Host check (${rep.checked_processes} processes): ${rep.findings.length} finding(s).`),
+            : `Host check (${rep.checked_processes} processes): ${rep.findings.length} finding(s).`)) +
+      (rep.checked_processes ? "" : t("\nÇalışan programlar listelenemedi, yani kontrol edilmedi.", "\nRunning programs could not be listed, so they were not checked.")),
       tone
     );
     const hdr = document.createElement("div");

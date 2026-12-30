@@ -12,6 +12,13 @@ permissions:
 
 env:
   RUST_VERSION: "1.101.0"
+  # Build the C runtime in, so Windows needs no extra install.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+  PYTHONUTF8: "1"
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build:
@@ -22,6 +29,7 @@ jobs:
           - { name: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
           - { name: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
           - { name: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: windows-x86_64, runner: windows-2025, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}
     env:
       TARGET: ${{ matrix.target }}
@@ -41,27 +49,35 @@ jobs:
       - name: Package
         run: |
           mkdir "$FOLDER"
-          cp "target/$TARGET/release/pqvault" LICENSE README.md CHANGELOG.md "$FOLDER"
-          python3 .github/third_party_licenses.py > "$FOLDER/THIRD-PARTY-LICENSES.txt"
+          [ "$RUNNER_OS" = Windows ] && exe=.exe || exe=
+          cp "target/$TARGET/release/pqvault$exe" LICENSE README.md CHANGELOG.md "$FOLDER"
+          "$(command -v python3 || command -v python)" .github/third_party_licenses.py > "$FOLDER/THIRD-PARTY-LICENSES.txt"
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$FOLDER/RUST-LIBRARY-LICENSES.html"
-          tar -czf "$FOLDER.tar.gz" "$FOLDER"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$FOLDER.zip" "$FOLDER"
+          else
+            tar -czf "$FOLDER.tar.gz" "$FOLDER"
+          fi
       - name: Try the packaged program
         run: |
-          mkdir try && tar -xzf "$FOLDER.tar.gz" -C try && cd try
-          ln -s "$FOLDER/pqvault" pqvault
+          mkdir try && cd try
+          if [ "$RUNNER_OS" = Windows ]; then 7z x "../$FOLDER.zip"; else tar -xzf "../$FOLDER.tar.gz"; fi
+          pqvault() { "./$FOLDER/pqvault" "$@"; }
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml)
-          test "$(./pqvault --version)" = "pqvault $version"
-          ./pqvault keygen -o key
-          ./pqvault encrypt "$FOLDER" -r key.pqpub -o new.pqv
-          ./pqvault decrypt new.pqv -i key.pqkey -o out
+          test "$(pqvault --version)" = "pqvault $version"
+          pqvault keygen -o key
+          pqvault encrypt "$FOLDER" -r key.pqpub -o new.pqv
+          pqvault decrypt new.pqv -i key.pqkey -o out
           diff -r "$FOLDER" "out/$FOLDER"
           old=../crates/pq-crypto/tests/fixtures/v0.4
-          ./pqvault decrypt "$old/file_hybrid.pqv" -i "$old/test_only.pqkey" -o old
+          pqvault decrypt "$old/file_hybrid.pqv" -i "$old/test_only.pqkey" -o old
           test "$(cat old/note.txt)" = "v0.4 file"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.FOLDER }}
-          path: ${{ env.FOLDER }}.tar.gz
+          path: |
+            ${{ env.FOLDER }}.tar.gz
+            ${{ env.FOLDER }}.zip
           if-no-files-found: error
 
   draft-release:
@@ -87,6 +103,6 @@ jobs:
           awk -v heading="## ${TAG#v}" '$0 == heading {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md
           cd files
-          sha256sum pqvault-*.tar.gz > SHA256SUMS
+          sha256sum pqvault-*.tar.gz pqvault-*.zip > SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "PQVault ${TAG#v}" --notes-file ../notes.md pqvault-*.tar.gz SHA256SUMS
+            --title "PQVault ${TAG#v}" --notes-file ../notes.md pqvault-*.tar.gz pqvault-*.zip SHA256SUMS

@@ -8,6 +8,7 @@ use tar::{Archive, Builder, EntryType};
 use zeroize::Zeroizing;
 
 use crate::error::{Result, VaultError};
+use crate::fsutil::is_unsafe_windows_name;
 use crate::wipe::WipingBuffer;
 
 /// Caps on what unpacking may produce, so a small vault cannot fill the disk.
@@ -103,7 +104,8 @@ fn reject_symlinks(dir: &Path) -> Result<()> {
 /// Safely unpacks a compressed `.tar.gz` byte buffer into `dest_dir`.
 ///
 /// Rejects path traversal (`..`, absolute paths, Windows prefixes) and symlinks/hardlinks
-/// so maliciously modified archives can never write outside `dest_dir`.
+/// so maliciously modified archives can never write outside `dest_dir`. On Windows, also
+/// rejects names with a special meaning there, such as `CON` or `a.txt:stream`.
 /// Applies the default [`UnpackLimits`].
 pub fn unpack_directory(tar_gz_bytes: &[u8], dest_dir: &Path) -> Result<()> {
     unpack_directory_with(tar_gz_bytes, dest_dir, UnpackLimits::default())
@@ -177,6 +179,13 @@ fn unpack_entries(
         for comp in rel_path.components() {
             match comp {
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(VaultError::UnsafeArchivePath(
+                        rel_path.display().to_string(),
+                    ));
+                }
+                Component::Normal(name)
+                    if cfg!(windows) && is_unsafe_windows_name(&name.to_string_lossy()) =>
+                {
                     return Err(VaultError::UnsafeArchivePath(
                         rel_path.display().to_string(),
                     ));

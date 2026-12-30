@@ -71,7 +71,7 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Not for commands with a path, such as `encrypt ./lost-keys.txt`.
-        if crate::ui::asks_about_lost_access(&lower) && !lower.contains(['.', '/']) {
+        if crate::ui::asks_about_lost_access(&lower) && !lower.contains(['.', '/', '\\']) {
             println!("{}", crate::ui::LOST_ACCESS_EN);
             continue;
         }

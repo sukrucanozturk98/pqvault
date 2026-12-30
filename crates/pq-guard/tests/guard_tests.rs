@@ -1,4 +1,4 @@
-use pq_guard::{RiskLevel, preflight, run_preflight_check, scan_eml_str};
+use pq_guard::{RiskLevel, run_preflight_check, scan_eml_str};
 
 #[test]
 fn test_clean_legitimate_email_scores_clean() {
@@ -64,8 +64,6 @@ Check https://xn--pple-43d.com/reset\r\n";
 #[test]
 fn test_preflight_runs_and_audits_key_permissions() {
     let report = run_preflight_check(None);
-    // On Unix hosts, `ps` should scan at least 1 running process.
-    #[cfg(unix)]
     assert!(report.checked_processes > 0);
 
     #[cfg(unix)]
@@ -81,7 +79,7 @@ fn test_preflight_runs_and_audits_key_permissions() {
         // 0644 (world-readable) must be flagged Critical
         fs::set_permissions(&key_file, fs::Permissions::from_mode(0o644)).unwrap();
         let mut findings = Vec::new();
-        preflight::check_key_permissions(&key_file, &mut findings);
+        pq_guard::preflight::check_key_permissions(&key_file, &mut findings);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, RiskLevel::Critical);
         assert_eq!(findings[0].code, "KEY_PERMISSIONS_TOO_OPEN");
@@ -89,7 +87,7 @@ fn test_preflight_runs_and_audits_key_permissions() {
         // 0600 (owner-only) must produce zero findings
         fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
         let mut clean_findings = Vec::new();
-        preflight::check_key_permissions(&key_file, &mut clean_findings);
+        pq_guard::preflight::check_key_permissions(&key_file, &mut clean_findings);
         assert!(clean_findings.is_empty());
 
         let _ = fs::remove_dir_all(&tmp_dir);

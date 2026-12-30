@@ -164,6 +164,13 @@ fn write_restored_vault(
         return Err(VaultError::HiddenName(safe_name.escape_debug().to_string()));
     }
 
+    if cfg!(windows) && fsutil::is_unsafe_windows_name(safe_name) {
+        return Err(VaultError::InvalidFormat(format!(
+            "'{}' is not a valid file name on Windows",
+            safe_name.escape_debug()
+        )));
+    }
+
     fs::create_dir_all(output_dir)?;
     let restored_path = output_dir.join(safe_name);
 

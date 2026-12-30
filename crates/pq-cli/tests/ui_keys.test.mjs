@@ -47,7 +47,7 @@ function loadPage() {
     "/api/decrypt": () => ({ filename: "a", data_b64: "", size_bytes: 1 }),
     "/api/secret-encrypt": () => ({ armor: "ARMOR" }),
     "/api/secret-decrypt": () => ({ suite: "s", secret: "SECRET TEXT" }),
-    "/api/guard/check": () => ({ findings: page.findings, checked_processes: 3, risk_level: "clean" }),
+    "/api/guard/check": () => ({ findings: page.findings, checked_processes: page.processes ?? 3, risk_level: "clean" }),
     "/api/guard/scan-email": () => ({ findings: page.findings, risk_score: 9, risk_level: page.riskLevel || "high", from: "x" }),
     "/api/migrate": body => ({ output_b64: btoa(`sealed-to-${body.to_recipient_pqpub_json}`) }),
   };
@@ -187,6 +187,12 @@ test("a scan that finds nothing is not presented as safe", async () => {
     const shown = page.texts.join("\n").replace(/<[^>]*>/g, " ");
     assert.match(shown, lang === "tr" ? /BULGU YOK/ : /NOTHING FOUND/);
     assert.doesNotMatch(shown, /clean|temiz/i);
+    assert.doesNotMatch(shown, /listelenemedi|could not be listed/);
+
+    page.processes = 0;
+    page.texts.length = 0;
+    await page.runHostGuardFlow();
+    assert.match(page.texts.join(" "), /listelenemedi|could not be listed/);
   }
 });
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2
+
+- A download for Windows. The tests now run there as well.
+- On Windows, secret key files can be read only by you, vaults containing names with a special
+  meaning (such as `CON` or `a.txt:stream`) are refused, and the computer check lists running
+  programs.
+- The computer check says so when it could not list running programs.
+
 ## 0.5.1
 
 - Downloads for macOS and Linux, so installing Rust is no longer required.

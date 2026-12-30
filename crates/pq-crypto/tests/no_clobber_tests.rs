@@ -189,3 +189,34 @@ fn test_encrypt_and_migrate_keep_existing_output_unless_forced() {
     migrate_file_with(&vault, &vault, unlock(), target(), false, true).unwrap();
     decrypt_file_hybrid_to_dir(&vault, &dir.path().join("out"), &sk).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn test_windows_secret_key_is_private_and_special_names_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sk, pk) = pq_crypto::generate_hybrid_keypair();
+    let key = dir.path().join("k.pqkey");
+    pq_crypto::save_keypair(&sk, &pk, &key, &dir.path().join("k.pqpub")).unwrap();
+    pq_crypto::HybridSecretKey::load_from_file(&key).unwrap();
+
+    let output = std::process::Command::new("icacls")
+        .arg(&key)
+        .output()
+        .unwrap();
+    let access = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(access.matches(":(").count(), 1, "{access}");
+    assert!(access.contains(":(F)"), "{access}");
+
+    for name in ["NUL", "note.txt:hidden", "CON.txt"] {
+        let vault =
+            pq_crypto::encrypt_with_public_key(b"x", name, pq_crypto::PayloadKind::File, &pk);
+        let path = dir.path().join("in.pqv");
+        fs::write(&path, vault.unwrap()).unwrap();
+        let out = dir.path().join("out");
+        assert!(
+            pq_crypto::decrypt_file_hybrid_to_dir(&path, &out, &sk).is_err(),
+            "{name}"
+        );
+        assert!(!out.exists(), "{name}");
+    }
+}

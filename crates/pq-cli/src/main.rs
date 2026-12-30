@@ -221,6 +221,11 @@ pub fn print_preflight_report(report: &PreflightReport) {
     println!("=== PQGuard Pre-Flight Host Check ===");
     println!("  Overall Risk      : {}", report.risk_level);
     println!("  Processes Scanned : {}", report.checked_processes);
+    if report.checked_processes == 0 {
+        println!(
+            "  Warning           : Running programs could not be listed, so they were not checked."
+        );
+    }
     if report.findings.is_empty() {
         println!("  Result            : No obvious local interception risks detected.");
     } else {

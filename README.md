@@ -33,6 +33,7 @@
 | Mac with an Intel processor | [pqvault-macos-x86_64.tar.gz](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-macos-x86_64.tar.gz) |
 | Linux, Intel or AMD | [pqvault-linux-x86_64.tar.gz](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-linux-x86_64.tar.gz) |
 | Linux, ARM | [pqvault-linux-arm64.tar.gz](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-linux-arm64.tar.gz) |
+| Windows 10 or 11 | [pqvault-windows-x86_64.zip](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-windows-x86_64.zip) |
 
 For example, on a Mac with Apple silicon:
 
@@ -42,7 +43,19 @@ tar -xzf pqvault-macos-arm64.tar.gz
 ./pqvault-macos-arm64/pqvault ui
 ```
 
-The Mac files are not signed with an Apple developer certificate, so macOS may block one you download in a browser. Downloading it with `curl`, as above, avoids this. To check a download for damage, compare it with [SHA256SUMS](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/SHA256SUMS).
+The Mac files are not signed with an Apple developer certificate, so macOS may block one you download in a browser. Downloading it with `curl`, as above, avoids this.
+
+On Windows, open PowerShell in the folder where you want it:
+
+```powershell
+curl.exe -LO https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-windows-x86_64.zip
+Expand-Archive pqvault-windows-x86_64.zip .
+.\pqvault-windows-x86_64\pqvault.exe ui
+```
+
+The Windows file is not signed, so Windows may warn about an unknown publisher if you download it in a browser.
+
+To check a download for damage, compare it with [SHA256SUMS](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/SHA256SUMS).
 
 The commands below assume `pqvault` is in a folder on your `PATH`, such as `/usr/local/bin`.
 
@@ -52,7 +65,7 @@ Or build it yourself with Rust 1.88 or newer:
 cargo install --locked --git https://github.com/sukrucanozturk98/pqvault pq-cli
 ```
 
-This installs a program called `pqvault`. The tests run on macOS and Linux. Windows is untested.
+This installs a program called `pqvault`. The tests run on macOS, Linux and Windows.
 
 ## Use
 
@@ -192,7 +205,7 @@ tar -xzf pqvault-macos-arm64.tar.gz
 ./pqvault-macos-arm64/pqvault ui
 ```
 
-Ardından <http://127.0.0.1:7878> adresini aç ve Türkçe için sağ üstteki **TR**'ye bas. Diğer bilgisayarlar için dosyalar [yukarıdaki tabloda](#install).
+Ardından <http://127.0.0.1:7878> adresini aç ve Türkçe için sağ üstteki **TR**'ye bas. Windows komutları ve diğer bilgisayarlar için dosyalar [yukarıdaki tabloda](#install).
 
 İstersen Rust 1.88 veya üstüyle kendin derle:
 
