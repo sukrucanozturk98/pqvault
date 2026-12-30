@@ -33,6 +33,9 @@ pub enum VaultError {
     #[error("refusing to restore hidden item '{0}' (it could replace shell or SSH configuration)")]
     HiddenName(String),
 
+    #[error("folder contains a symbolic link, which would pull in data from elsewhere: {0}")]
+    SymlinkInSource(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

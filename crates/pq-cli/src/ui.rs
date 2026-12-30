@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
@@ -11,7 +11,7 @@ use pq_crypto::{
     decode_auto, decrypt_secret_text, decrypt_secret_text_hybrid, decrypt_with_password,
     decrypt_with_secret_key, encode_armor, encrypt_secret_text_armor,
     encrypt_secret_text_hybrid_armor, encrypt_with_password, encrypt_with_public_key,
-    generate_hybrid_keypair, inspect_bytes, migrate_bytes,
+    generate_hybrid_keypair, inspect_bytes, migrate_bytes, wipe,
 };
 use pq_guard::{run_preflight_check, scan_eml_str};
 use rand::RngCore;
@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 const INDEX_HTML_TEMPLATE: &str = include_str!("../assets/index.html");
+const MAX_HEAD_BYTES: usize = 16 * 1024;
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024; // 64 MiB cap
 
 /// Starts the 100% local (`127.0.0.1`) PQVault web UI with an ephemeral per-session CSRF token.
@@ -41,12 +43,21 @@ pub fn run_ui_server(port: u16, ollama: bool) -> Result<(), Box<dyn std::error::
     println!("  Stop  : Press Ctrl+C");
     println!();
 
+    serve(listener, session_token, ollama)
+}
+
+fn serve(
+    listener: TcpListener,
+    session_token: Arc<String>,
+    ollama: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let port = listener.local_addr()?.port();
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
                 let tok = Arc::clone(&session_token);
                 thread::spawn(move || {
-                    let _ = handle_connection(stream, &tok, ollama);
+                    let _ = handle_connection(stream, &tok, port, ollama);
                 });
             }
             Err(e) => eprintln!("[ui] connection error: {e}"),
@@ -56,37 +67,72 @@ pub fn run_ui_server(port: u16, ollama: bool) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+/// Reads the request line and headers, up to `MAX_HEAD_BYTES`.
+///
+/// Reads one byte at a time on purpose: a buffered reader would also pull in the start of the
+/// body, leaving passwords in a buffer that cannot be wiped.
+fn read_head(stream: &mut impl Read) -> std::io::Result<String> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() >= MAX_HEAD_BYTES {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        stream.read_exact(&mut byte)?;
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).map_err(|_| ErrorKind::InvalidData.into())
+}
+
+/// Blocks DNS rebinding: a hostile site can point its own domain at 127.0.0.1 and become
+/// same-origin with this server, but the browser still sends that domain in `Host`/`Origin`.
+fn is_local_request(headers: &HashMap<String, String>, port: u16) -> bool {
+    let is_local = |authority: &str| {
+        ["127.0.0.1", "localhost"].iter().any(|host| {
+            authority.eq_ignore_ascii_case(&format!("{host}:{port}"))
+                || (port == 80 && authority.eq_ignore_ascii_case(host))
+        })
+    };
+    headers.get("host").is_some_and(|h| is_local(h))
+        && headers
+            .get("origin")
+            .is_none_or(|o| o.strip_prefix("http://").is_some_and(is_local))
+}
+
 fn handle_connection(
     mut stream: TcpStream,
     expected_token: &str,
+    port: u16,
     ollama: bool,
 ) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
+    stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
+    stream.set_write_timeout(Some(CLIENT_TIMEOUT))?;
 
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(());
-    }
-    let parts: Vec<&str> = request_line.split_whitespace().collect();
+    let head = match read_head(&mut stream) {
+        Ok(head) => head,
+        Err(e) if e.kind() == ErrorKind::InvalidData => {
+            return write_json(&mut stream, 400, r#"{"error":"malformed request"}"#);
+        }
+        Err(e) => return Err(e),
+    };
+    let mut lines = head.split("\r\n");
+    let parts: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
     if parts.len() < 2 {
         return write_json(&mut stream, 400, r#"{"error":"malformed request"}"#);
     }
     let method = parts[0];
     let path = parts[1].split('?').next().unwrap_or(parts[1]);
+    let headers: HashMap<String, String> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
 
-    let mut headers = HashMap::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
+    if !is_local_request(&headers, port) {
+        return write_json(
+            &mut stream,
+            403,
+            r#"{"error":"request did not come from the local PQVault page"}"#,
+        );
     }
 
     if method == "GET" && (path == "/" || path == "/index.html") {
@@ -128,9 +174,9 @@ fn handle_connection(
         );
     }
 
-    let mut body = vec![0u8; content_len];
+    let mut body = Zeroizing::new(vec![0u8; content_len]);
     if content_len > 0 {
-        reader.read_exact(&mut body)?;
+        stream.read_exact(&mut body)?;
     }
 
     match dispatch_api(path, &body, ollama) {
@@ -191,9 +237,9 @@ fn write_json(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Resul
 #[derive(Deserialize)]
 struct EncryptFileReq {
     filename: String,
-    data_b64: String,
+    data_b64: Zeroizing<String>,
     mode: String, // "password" | "hybrid"
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
     paranoid: Option<bool>,
     recipient_pqpub_json: Option<String>,
     armor: Option<bool>,
@@ -202,8 +248,8 @@ struct EncryptFileReq {
 #[derive(Deserialize)]
 struct DecryptFileReq {
     data_b64: String,
-    password: Option<String>,
-    identity_pqkey_json: Option<String>,
+    password: Option<Zeroizing<String>>,
+    identity_pqkey_json: Option<Zeroizing<String>>,
 }
 
 #[derive(Deserialize)]
@@ -213,9 +259,9 @@ struct InspectReq {
 
 #[derive(Deserialize)]
 struct SecretEncryptReq {
-    secret: String,
+    secret: Zeroizing<String>,
     mode: String, // "password" | "hybrid"
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
     paranoid: Option<bool>,
     recipient_pqpub_json: Option<String>,
 }
@@ -223,17 +269,17 @@ struct SecretEncryptReq {
 #[derive(Deserialize)]
 struct SecretDecryptReq {
     armor: String,
-    password: Option<String>,
-    identity_pqkey_json: Option<String>,
+    password: Option<Zeroizing<String>>,
+    identity_pqkey_json: Option<Zeroizing<String>>,
 }
 
 #[derive(Deserialize)]
 struct MigrateReq {
     data_b64: String,
-    from_password: Option<String>,
-    from_identity_pqkey_json: Option<String>,
+    from_password: Option<Zeroizing<String>>,
+    from_identity_pqkey_json: Option<Zeroizing<String>>,
     to_mode: String, // "password" | "hybrid"
-    to_password: Option<String>,
+    to_password: Option<Zeroizing<String>>,
     to_paranoid: Option<bool>,
     to_recipient_pqpub_json: Option<String>,
     output_armor: Option<bool>,
@@ -263,24 +309,44 @@ struct AssistantPlanResp {
 struct KeygenResp {
     fingerprint: String,
     public_key_json: String,
-    secret_key_json: String,
+    secret_key_json: Zeroizing<String>,
     suite: String,
 }
 
-pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, String> {
+// Responses that carry plaintext are structs, not `json!` values, to avoid extra copies.
+#[derive(Serialize)]
+struct DecryptFileResp {
+    filename: String,
+    payload_kind: PayloadKind,
+    suite: String,
+    data_b64: Zeroizing<String>,
+    size_bytes: usize,
+}
+
+#[derive(Serialize)]
+struct SecretDecryptResp {
+    secret: Zeroizing<String>,
+    suite: String,
+}
+
+fn to_json<T: Serialize>(value: &T) -> Result<Zeroizing<String>, String> {
+    wipe::to_secret_json(value, false).map_err(|e| e.to_string())
+}
+
+pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<Zeroizing<String>, String> {
     match path {
         "/api/keygen" => {
             let (sk, pk) = generate_hybrid_keypair();
             let fp = pk.fingerprint().map_err(|e| e.to_string())?;
             let pk_json = serde_json::to_string_pretty(&pk).map_err(|e| e.to_string())?;
-            let sk_json = serde_json::to_string_pretty(&sk).map_err(|e| e.to_string())?;
+            let sk_json = sk.to_json().map_err(|e| e.to_string())?;
             let resp = KeygenResp {
                 fingerprint: fp,
                 public_key_json: pk_json,
                 secret_key_json: sk_json,
                 suite: "x25519-mlkem768-aes256gcm".into(),
             };
-            serde_json::to_string(&resp).map_err(|e| e.to_string())
+            to_json(&resp)
         }
 
         "/api/encrypt" => {
@@ -302,7 +368,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 encrypt_with_public_key(&raw_data, &req.filename, PayloadKind::File, &pk)
                     .map_err(|e| e.to_string())?
             } else {
-                let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                let pass = req.password.ok_or("missing password")?;
                 if pass.len() < 8 {
                     return Err("Password must be at least 8 characters".into());
                 }
@@ -330,14 +396,13 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
             let report = inspect_bytes(&decode_auto(&out_bytes).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
 
-            Ok(serde_json::json!({
+            to_json(&serde_json::json!({
                 "output_filename": format!("{}.{ext}", req.filename),
                 "output_b64": BASE64.encode(&out_bytes),
                 "suite": report.header.suite.to_string(),
                 "total_bytes": report.total_bytes,
                 "sha256": report.envelope_sha256
-            })
-            .to_string())
+            }))
         }
 
         "/api/decrypt" => {
@@ -360,7 +425,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                     decrypt_with_secret_key(&envelope, &sk).map_err(|e| e.to_string())?
                 }
                 pq_crypto::SuiteId::Argon2idAes256Gcm => {
-                    let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                    let pass = req.password.ok_or("missing password")?;
                     decrypt_with_password(&envelope, pass.as_bytes()).map_err(|e| e.to_string())?
                 }
             };
@@ -371,14 +436,13 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 vault.metadata.name.clone()
             };
 
-            Ok(serde_json::json!({
-                "filename": name,
-                "payload_kind": vault.header.payload_kind,
-                "suite": vault.header.suite.to_string(),
-                "data_b64": BASE64.encode(&*vault.data),
-                "size_bytes": vault.data.len()
+            to_json(&DecryptFileResp {
+                filename: name,
+                payload_kind: vault.header.payload_kind,
+                suite: vault.header.suite.to_string(),
+                data_b64: Zeroizing::new(BASE64.encode(&*vault.data)),
+                size_bytes: vault.data.len(),
             })
-            .to_string())
         }
 
         "/api/inspect" => {
@@ -390,7 +454,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
             let envelope = decode_auto(&raw_in).map_err(|e| e.to_string())?;
             let report = inspect_bytes(&envelope).map_err(|e| e.to_string())?;
 
-            Ok(serde_json::json!({
+            to_json(&serde_json::json!({
                 "version": report.header.version,
                 "suite": report.header.suite.to_string(),
                 "description": report.header.suite.human_description(),
@@ -401,14 +465,13 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 "total_bytes": report.total_bytes,
                 "ciphertext_bytes": report.ciphertext_bytes,
                 "sha256": report.envelope_sha256
-            })
-            .to_string())
+            }))
         }
 
         "/api/secret-encrypt" => {
             let req: SecretEncryptReq =
                 serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
-            let secret = Zeroizing::new(req.secret);
+            let secret = req.secret;
             if secret.trim().is_empty() {
                 return Err("Secret text cannot be empty".into());
             }
@@ -422,7 +485,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                     .map_err(|e| format!("invalid .pqpub JSON: {e}"))?;
                 encrypt_secret_text_hybrid_armor(&secret, &pk).map_err(|e| e.to_string())?
             } else {
-                let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                let pass = req.password.ok_or("missing password")?;
                 if pass.len() < 8 {
                     return Err("Password must be at least 8 characters".into());
                 }
@@ -435,7 +498,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                     .map_err(|e| e.to_string())?
             };
 
-            Ok(serde_json::json!({ "armor": armor }).to_string())
+            to_json(&serde_json::json!({ "armor": armor }))
         }
 
         "/api/secret-decrypt" => {
@@ -455,17 +518,16 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                         .map_err(|e| e.to_string())?
                 }
                 pq_crypto::SuiteId::Argon2idAes256Gcm => {
-                    let pass = Zeroizing::new(req.password.ok_or("missing password")?);
+                    let pass = req.password.ok_or("missing password")?;
                     decrypt_secret_text(req.armor.as_bytes(), pass.as_bytes())
                         .map_err(|e| e.to_string())?
                 }
             };
 
-            Ok(serde_json::json!({
-                "secret": &*plaintext,
-                "suite": info.header.suite.to_string()
+            to_json(&SecretDecryptResp {
+                secret: plaintext,
+                suite: info.header.suite.to_string(),
             })
-            .to_string())
         }
 
         "/api/migrate" => {
@@ -491,10 +553,10 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 pq_crypto::SuiteId::Argon2idAes256Gcm => None,
             };
             let src_pass = if src_sk.is_none() {
-                Some(Zeroizing::new(
+                Some(
                     req.from_password
                         .ok_or("Source vault requires current password")?,
-                ))
+                )
             } else {
                 None
             };
@@ -512,7 +574,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 None
             };
             let dst_pass = if dst_pk.is_none() {
-                let p = Zeroizing::new(req.to_password.ok_or("Target password required")?);
+                let p = req.to_password.ok_or("Target password required")?;
                 if p.len() < 8 {
                     return Err("New password must be at least 8 characters".into());
                 }
@@ -543,30 +605,29 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 migrate_bytes(&raw_in, unlock, target, req.output_armor.unwrap_or(false))
                     .map_err(|e| e.to_string())?;
 
-            Ok(serde_json::json!({
+            to_json(&serde_json::json!({
                 "from_suite": report.from_suite.to_string(),
                 "to_suite": report.to_suite.to_string(),
                 "output_b64": BASE64.encode(&upgraded),
                 "total_bytes": upgraded.len()
-            })
-            .to_string())
+            }))
         }
 
         "/api/guard/check" => {
             let report = run_preflight_check(None);
-            serde_json::to_string(&report).map_err(|e| e.to_string())
+            to_json(&report)
         }
 
         "/api/guard/scan-email" => {
             let req: ScanEmailReq =
                 serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
             let report = scan_eml_str(&req.raw_eml);
-            serde_json::to_string(&report).map_err(|e| e.to_string())
+            to_json(&report)
         }
 
         "/api/assistant/status" => {
             let ollama_model = ollama.then(detect_local_ollama_model).flatten();
-            Ok(serde_json::json!({
+            to_json(&serde_json::json!({
                 "offline": true,
                 "engine": if let Some(ref m) = ollama_model {
                     format!("ollama:{m}")
@@ -575,8 +636,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 },
                 "ollama_available": ollama_model.is_some(),
                 "ollama_model": ollama_model
-            })
-            .to_string())
+            }))
         }
 
         "/api/assistant/plan" => {
@@ -588,7 +648,7 @@ pub fn dispatch_api(path: &str, body: &[u8], ollama: bool) -> Result<String, Str
                 }
                 try_ollama_plan(&detect_local_ollama_model()?, r)
             });
-            serde_json::to_string(&plan).map_err(|e| e.to_string())
+            to_json(&plan)
         }
 
         _ => Err(format!("unknown API endpoint: {path}")),
@@ -1165,5 +1225,84 @@ mod tests {
         let status: serde_json::Value = serde_json::from_str(&status).unwrap();
         assert_eq!(status["ollama_available"], false);
         assert_eq!(status["engine"], "local");
+    }
+
+    /// Sends one raw request to a real server and returns the whole response.
+    fn send(port: u16, request: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        // The server may answer and close before an oversized request is fully sent.
+        let _ = stream.write_all(request.as_bytes());
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response);
+        String::from_utf8_lossy(&response).into_owned()
+    }
+
+    fn start_server() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let _ = serve(listener, Arc::new("test-token".into()), false);
+        });
+        port
+    }
+
+    #[test]
+    fn test_foreign_host_or_origin_cannot_read_token_or_call_api() {
+        let port = start_server();
+        for host in [
+            format!("Host: evil.example:{port}\r\n"),
+            format!("Host: 127.0.0.1.evil.example:{port}\r\n"),
+            "Host: 127.0.0.1:1\r\n".into(),
+            "Host: 127.0.0.1\r\n".into(),
+            String::new(),
+        ] {
+            let resp = send(port, &format!("GET / HTTP/1.1\r\n{host}\r\n"));
+            assert!(resp.starts_with("HTTP/1.1 403"), "{host:?} -> {resp}");
+            assert!(!resp.contains("test-token"));
+        }
+        for origin in [format!("http://evil.example:{port}"), "null".into()] {
+            let resp = send(
+                port,
+                &format!(
+                    "POST /api/assistant/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+                     Origin: {origin}\r\nX-PQVault-Token: test-token\r\n\r\n"
+                ),
+            );
+            assert!(resp.starts_with("HTTP/1.1 403"), "{origin} -> {resp}");
+        }
+    }
+
+    #[test]
+    fn test_local_page_still_works() {
+        let port = start_server();
+        for host in ["127.0.0.1", "localhost", "LOCALHOST"] {
+            let page = send(
+                port,
+                &format!("GET / HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n"),
+            );
+            assert!(page.starts_with("HTTP/1.1 200"));
+            assert!(page.contains("test-token"));
+        }
+        let origin = format!("Origin: http://127.0.0.1:{port}\r\n");
+        for (token, status) in [("test-token", "200"), ("wrong", "403")] {
+            let resp = send(
+                port,
+                &format!(
+                    "POST /api/assistant/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{origin}\
+                     X-PQVault-Token: {token}\r\nContent-Length: 2\r\n\r\n{{}}"
+                ),
+            );
+            assert!(resp.starts_with(&format!("HTTP/1.1 {status}")), "{resp}");
+        }
+    }
+
+    #[test]
+    fn test_request_head_size_is_limited() {
+        let mut endless = std::io::repeat(b'A');
+        let err = read_head(&mut endless).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
     }
 }

@@ -36,6 +36,26 @@ pub(crate) fn write_new_file(path: &Path, data: &[u8], mode: u32) -> Result<()> 
     Ok(())
 }
 
+/// Fails with `AlreadyExists` if anything (including a dangling symlink) is at `path`.
+///
+/// Lets callers stop before asking for a password. The write itself checks again.
+pub fn ensure_path_is_free(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(VaultError::AlreadyExists(path.display().to_string())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Writes an encrypted output file, replacing an existing one only if `overwrite` is set.
+pub fn write_output_file(path: &Path, data: &[u8], overwrite: bool) -> Result<()> {
+    if overwrite {
+        replace_file(path, data, 0o644)
+    } else {
+        write_new_file(path, data, 0o644)
+    }
+}
+
 /// Replaces `path` atomically. A symlink at `path` is replaced, not followed.
 pub(crate) fn replace_file(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     use rand::RngCore;

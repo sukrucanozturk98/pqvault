@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::error::Result;
 use crate::format::{decode_auto, encode_armor};
+use crate::fsutil::{ensure_path_is_free, write_output_file};
 use crate::hybrid::{
     HybridPublicKey, HybridSecretKey, decrypt_with_secret_key, encrypt_with_public_key,
 };
@@ -90,7 +91,7 @@ pub fn migrate_bytes(
 }
 
 /// Migrates a `.pqv` (or armored) file on disk to a new suite/credential and writes
-/// the upgraded vault to `output_path`.
+/// the upgraded vault to `output_path`, which must not exist yet.
 pub fn migrate_file(
     input_path: &Path,
     output_path: &Path,
@@ -98,8 +99,23 @@ pub fn migrate_file(
     target: TargetCredential<'_>,
     output_armor: bool,
 ) -> Result<MigrateReport> {
+    migrate_file_with(input_path, output_path, unlock, target, output_armor, false)
+}
+
+/// Like [`migrate_file`]. With `overwrite`, an existing output file is replaced atomically.
+pub fn migrate_file_with(
+    input_path: &Path,
+    output_path: &Path,
+    unlock: UnlockCredential<'_>,
+    target: TargetCredential<'_>,
+    output_armor: bool,
+    overwrite: bool,
+) -> Result<MigrateReport> {
+    if !overwrite {
+        ensure_path_is_free(output_path)?;
+    }
     let input_bytes = fs::read(input_path)?;
     let (migrated_bytes, report) = migrate_bytes(&input_bytes, unlock, target, output_armor)?;
-    fs::write(output_path, migrated_bytes)?;
+    write_output_file(output_path, &migrated_bytes, overwrite)?;
     Ok(report)
 }

@@ -38,6 +38,8 @@ This document defines the open, self-describing `.pqv` binary format (v1) and it
 }
 ```
 
+Readers must reject `m_cost_kib > 1048576`, `t_cost > 10`, or `p_cost > 4` before deriving a key: these values are only authenticated after derivation.
+
 ### Suite B: `x25519-mlkem768-aes256gcm` (Hybrid Post-Quantum Public-Key Mode)
 ```json
 {

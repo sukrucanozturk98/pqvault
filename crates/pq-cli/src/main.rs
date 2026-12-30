@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use pq_crypto::{
-    HybridPublicKey, HybridSecretKey, InspectReport, KdfProfile, RestoreOptions, SuiteId,
-    TargetCredential, UnlockCredential, decrypt_file_hybrid_to_dir_with, decrypt_file_to_dir_with,
-    decrypt_secret_text, decrypt_secret_text_hybrid, encrypt_path_hybrid_to_file,
-    encrypt_path_to_file, encrypt_secret_text_armor, encrypt_secret_text_hybrid_armor,
-    generate_hybrid_keypair, inspect_file, migrate_file, save_keypair,
+    EncryptOptions, HybridPublicKey, HybridSecretKey, InspectReport, KdfProfile, RestoreOptions,
+    SuiteId, TargetCredential, UnlockCredential, decrypt_file_hybrid_to_dir_with,
+    decrypt_file_to_dir_with, decrypt_secret_text, decrypt_secret_text_hybrid,
+    encrypt_path_hybrid_to_file_with, encrypt_path_to_file_with, encrypt_secret_text_armor,
+    encrypt_secret_text_hybrid_armor, ensure_path_is_free, generate_hybrid_keypair, inspect_file,
+    migrate_file_with, save_keypair, write_output_file,
 };
 use pq_guard::{EmailScanReport, PreflightReport, run_preflight_check, scan_eml_file};
 use zeroize::Zeroizing;
@@ -49,6 +50,12 @@ enum Commands {
         /// Use Paranoid Argon2id profile (256 MiB RAM, 4 iterations) for password mode
         #[arg(long)]
         paranoid: bool,
+        /// Replace the output file if it already exists
+        #[arg(long)]
+        force: bool,
+        /// Pack what symbolic links inside a folder point to, instead of stopping
+        #[arg(long)]
+        follow_symlinks: bool,
     },
 
     /// Decrypt a `.pqv` file back into its original file or directory
@@ -80,6 +87,9 @@ enum Commands {
         /// Use Standard (64 MiB) instead of default Paranoid (256 MiB) in password mode
         #[arg(long)]
         standard: bool,
+        /// Replace the output file if it already exists
+        #[arg(long)]
+        force: bool,
     },
 
     /// Decrypt a cold-wallet ASCII-armored secret (never writes plaintext to disk)
@@ -110,6 +120,9 @@ enum Commands {
         /// Output the migrated vault as printable ASCII Armor
         #[arg(long)]
         armor: bool,
+        /// Replace the output file if it already exists
+        #[arg(long)]
+        force: bool,
     },
 
     /// Inspect a `.pqv` file header, cipher suite, and security status without decrypting
@@ -270,9 +283,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             output,
             recipient,
             paranoid,
+            force,
+            follow_symlinks,
         } => {
             let out_path =
                 output.unwrap_or_else(|| PathBuf::from(format!("{}.pqv", input.display())));
+            if !force {
+                ensure_path_is_free(&out_path)?;
+            }
+            let options = EncryptOptions {
+                overwrite: force,
+                follow_symlinks,
+            };
             if let Some(pk_path) = recipient {
                 let pk = HybridPublicKey::load_from_file(&pk_path)?;
                 let fp = pk.fingerprint()?;
@@ -280,7 +302,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "Encrypting '{}' with Hybrid PQC (X25519 + ML-KEM-768, recipient {fp})...",
                     input.display()
                 );
-                let kind = encrypt_path_hybrid_to_file(&input, &out_path, &pk)?;
+                let kind = encrypt_path_hybrid_to_file_with(&input, &out_path, &pk, options)?;
                 println!("Encrypted ({kind:?}) -> {}", out_path.display());
             } else {
                 let profile = if paranoid {
@@ -290,7 +312,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let pass = prompt_new_password()?;
                 println!("Encrypting '{}' ({:?})...", input.display(), profile);
-                let kind = encrypt_path_to_file(&input, &out_path, pass.as_bytes(), profile)?;
+                let kind = encrypt_path_to_file_with(
+                    &input,
+                    &out_path,
+                    pass.as_bytes(),
+                    profile,
+                    options,
+                )?;
                 println!("Encrypted ({kind:?}) -> {}", out_path.display());
             }
         }
@@ -330,7 +358,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             output,
             recipient,
             standard,
+            force,
         } => {
+            if let Some(path) = output.as_deref().filter(|_| !force) {
+                ensure_path_is_free(path)?;
+            }
             let secret = Zeroizing::new(rpassword::prompt_password(
                 "Gizli metin / Seed phrase (hidden): ",
             )?);
@@ -351,7 +383,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             if let Some(out_path) = output {
-                fs::write(&out_path, &armor)?;
+                write_output_file(&out_path, armor.as_bytes(), force)?;
                 println!("Encrypted secret written to {}", out_path.display());
             } else {
                 println!("\n{armor}");
@@ -385,7 +417,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             to_recipient,
             to_paranoid,
             armor,
+            force,
         } => {
+            if !force {
+                ensure_path_is_free(&output)?;
+            }
             let inspect = inspect_file(&input)?;
 
             let source_sk = match (&inspect.header.suite, from_identity) {
@@ -436,7 +472,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 _ => unreachable!(),
             };
 
-            let report = migrate_file(&input, &output, unlock, target, armor)?;
+            let report = migrate_file_with(&input, &output, unlock, target, armor, force)?;
             println!(
                 "Migrated in RAM: {} -> {} ({})",
                 report.from_suite,

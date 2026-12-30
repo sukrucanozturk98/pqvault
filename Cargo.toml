@@ -14,14 +14,19 @@ repository = "https://github.com/sukrucanozturk98/pqvault"
 authors = ["Sukru Can Ozturk <https://github.com/sukrucanozturk98>"]
 
 [workspace.dependencies]
-aes-gcm = "0.10"
-argon2 = "0.5"
+# `aes`, `ghash` and `polyval` are not used directly. They are listed so their `zeroize`
+# feature is on, because `aes-gcm` does not enable it for them.
+aes = { version = "0.8", features = ["zeroize"] }
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+argon2 = { version = "0.5", features = ["zeroize"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
+ghash = { version = "0.5", features = ["zeroize"] }
 hex = "0.4"
 hkdf = "0.12"
-ml-kem = "0.2"
+ml-kem = { version = "0.2", features = ["zeroize"] }
+polyval = { version = "0.6", features = ["zeroize"] }
 rand = "0.8"
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
@@ -31,4 +36,10 @@ tar = "0.4"
 tempfile = "3"
 thiserror = "2"
 x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
-zeroize = { version = "1.8", features = ["derive"] }
+zeroize = { version = "1.8", features = ["derive", "serde"] }
+
+# Argon2id is unusably slow without optimizations, even in tests.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

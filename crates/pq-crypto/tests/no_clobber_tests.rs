@@ -5,9 +5,11 @@ use std::fs;
 use std::path::Path;
 
 use pq_crypto::{
-    HybridSecretKey, PayloadKind, RestoreOptions, Result, VaultError, archive,
-    decrypt_file_hybrid_to_dir, decrypt_file_hybrid_to_dir_with, encrypt_with_public_key,
-    generate_hybrid_keypair, save_keypair,
+    EncryptOptions, HybridSecretKey, KdfProfile, PayloadKind, RestoreOptions, Result,
+    TargetCredential, UnlockCredential, VaultError, archive, decrypt_file_hybrid_to_dir,
+    decrypt_file_hybrid_to_dir_with, encrypt_path_hybrid_to_file, encrypt_path_hybrid_to_file_with,
+    encrypt_path_to_file, encrypt_path_to_file_with, encrypt_with_public_key,
+    generate_hybrid_keypair, migrate_file, migrate_file_with, save_keypair, write_output_file,
 };
 use tempfile::tempdir;
 
@@ -140,4 +142,48 @@ fn test_keygen_never_replaces_or_orphans_keys() {
     let other = dir.path().join("b.pqkey");
     assert!(save_keypair(&sk2, &pk2, &other, &pk_path).is_err());
     assert!(!other.exists());
+}
+
+#[test]
+fn test_encrypt_and_migrate_keep_existing_output_unless_forced() {
+    const FAST: KdfProfile = KdfProfile::Custom {
+        m_cost_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+    let dir = tempdir().unwrap();
+    let (sk, pk) = generate_hybrid_keypair();
+    let src = dir.path().join("a.txt");
+    let vault = dir.path().join("a.pqv");
+    let out = dir.path().join("precious");
+    fs::write(&src, "data").unwrap();
+    encrypt_path_hybrid_to_file(&src, &vault, &pk).unwrap();
+    fs::write(&out, "mine").unwrap();
+
+    let force = EncryptOptions {
+        overwrite: true,
+        ..Default::default()
+    };
+    let unlock = || UnlockCredential::HybridSecretKey(&sk);
+    let target = || TargetCredential::HybridPublicKey(&pk);
+
+    let refused = [
+        encrypt_path_hybrid_to_file(&src, &out, &pk).map(|_| ()),
+        encrypt_path_to_file(&src, &out, b"password", FAST).map(|_| ()),
+        migrate_file(&vault, &out, unlock(), target(), false).map(|_| ()),
+        write_output_file(&out, b"new", false),
+    ];
+    for result in refused {
+        assert!(matches!(result, Err(VaultError::AlreadyExists(_))));
+    }
+    assert_eq!(fs::read_to_string(&out).unwrap(), "mine");
+
+    let magic = |p: &Path| fs::read(p).unwrap().starts_with(b"PQV1");
+    encrypt_path_hybrid_to_file_with(&src, &out, &pk, force).unwrap();
+    assert!(magic(&out));
+    encrypt_path_to_file_with(&src, &out, b"password", FAST, force).unwrap();
+    assert!(magic(&out));
+    // Migrating a vault onto itself is safe because the replacement is atomic.
+    migrate_file_with(&vault, &vault, unlock(), target(), false, true).unwrap();
+    decrypt_file_hybrid_to_dir(&vault, &dir.path().join("out"), &sk).unwrap();
 }

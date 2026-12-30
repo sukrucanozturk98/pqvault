@@ -16,7 +16,7 @@ use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::{Result, VaultError};
 use crate::format::{
@@ -26,6 +26,7 @@ use crate::format::{
 use crate::fsutil::write_new_file;
 use crate::password::DecryptedVault;
 use crate::suite::SuiteId;
+use crate::wipe::to_secret_json;
 
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
@@ -46,12 +47,16 @@ pub struct HybridPublicKey {
 /// Private hybrid Post-Quantum secret key (`X25519` + `ML-KEM-768`).
 ///
 /// Keep strictly secret (`.pqkey` file, saved with `0600` permissions on Unix).
-#[derive(Clone, Serialize, Deserialize)]
+/// The secret fields are wiped from RAM on drop.
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct HybridSecretKey {
+    #[zeroize(skip)]
     pub version: u16,
+    #[zeroize(skip)]
     pub suite: SuiteId,
     pub x25519_sk_b64: String,
     pub mlkem768_dk_b64: String,
+    #[zeroize(skip)]
     pub public_key: HybridPublicKey,
 }
 
@@ -115,13 +120,15 @@ impl HybridSecretKey {
         self.public_key.fingerprint()
     }
 
+    /// Serializes to the `.pqkey` JSON format, in a string that is wiped on drop.
+    pub fn to_json(&self) -> Result<Zeroizing<String>> {
+        to_secret_json(self, true)
+    }
+
     /// Saves the secret key, created with `0600` permissions on Unix.
     /// Fails with `AlreadyExists` instead of overwriting: a lost key means lost vaults.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
-        let json = Zeroizing::new(serde_json::to_string_pretty(self).map_err(|e| {
-            VaultError::InvalidFormat(format!("failed to serialize secret key: {e}"))
-        })?);
-        write_new_file(path, json.as_bytes(), 0o600)
+        write_new_file(path, self.to_json()?.as_bytes(), 0o600)
     }
 
     pub fn load_from_file(path: &Path) -> Result<Self> {
@@ -165,13 +172,17 @@ pub fn generate_hybrid_keypair() -> (HybridSecretKey, HybridPublicKey) {
         mlkem768_ek_b64: BASE64.encode(ml_ek.as_bytes().as_slice()),
     };
 
+    let x_sk_bytes = Zeroizing::new(x_sk.to_bytes());
+    let mut ml_dk_bytes = ml_dk.as_bytes();
     let secret_key = HybridSecretKey {
         version: FORMAT_VERSION,
         suite: SuiteId::X25519MlKem768Aes256Gcm,
-        x25519_sk_b64: BASE64.encode(x_sk.to_bytes()),
-        mlkem768_dk_b64: BASE64.encode(ml_dk.as_bytes().as_slice()),
+        x25519_sk_b64: BASE64.encode(*x_sk_bytes),
+        mlkem768_dk_b64: BASE64.encode(ml_dk_bytes.as_slice()),
         public_key: public_key.clone(),
     };
+
+    ml_dk_bytes.as_mut_slice().zeroize();
 
     (secret_key, public_key)
 }
@@ -229,7 +240,7 @@ pub fn encrypt_with_public_key(
     let ss_x = eph_x_sk.diffie_hellman(&recipient_x_pk);
 
     // 2. Post-Quantum ML-KEM-768 encapsulation
-    let (ml_ct, ss_ml) = ml_ek
+    let (ml_ct, mut ss_ml) = ml_ek
         .encapsulate(&mut OsRng)
         .map_err(|_| VaultError::Encryption("ML-KEM-768 encapsulation failed".into()))?;
 
@@ -240,7 +251,9 @@ pub fn encrypt_with_public_key(
         eph_x_pk.as_bytes(),
         &recipient_x_bytes,
         ml_ct.as_slice(),
-    )?;
+    );
+    ss_ml.as_mut_slice().zeroize();
+    let aes_key = aes_key?;
 
     let mut nonce_bytes = [0u8; NONCE_LEN];
     OsRng.fill_bytes(&mut nonce_bytes);
@@ -329,11 +342,14 @@ pub fn decrypt_with_secret_key(
             .decode(secret_key.x25519_sk_b64.as_bytes())
             .map_err(|e| VaultError::InvalidFormat(format!("invalid x25519 secret key: {e}")))?,
     );
-    let x_sk_arr: [u8; 32] = x_sk_vec
-        .as_slice()
-        .try_into()
-        .map_err(|_| VaultError::InvalidFormat("x25519 secret key must be 32 bytes".into()))?;
-    let x_sk = StaticSecret::from(x_sk_arr);
+    let mut x_sk_arr = Zeroizing::new([0u8; 32]);
+    if x_sk_vec.len() != x_sk_arr.len() {
+        return Err(VaultError::InvalidFormat(
+            "x25519 secret key must be 32 bytes".into(),
+        ));
+    }
+    x_sk_arr.copy_from_slice(&x_sk_vec);
+    let x_sk = StaticSecret::from(*x_sk_arr);
 
     let ml_dk_vec = Zeroizing::new(
         BASE64
@@ -342,11 +358,12 @@ pub fn decrypt_with_secret_key(
                 VaultError::InvalidFormat(format!("invalid ml-kem-768 secret key: {e}"))
             })?,
     );
-    let dk_encoded = Encoded::<DecapsulationKey<MlKem768Params>>::try_from(ml_dk_vec.as_slice())
-        .map_err(|_| {
+    // Borrowed, so no unwiped copy of the key is made.
+    let dk_encoded: &Encoded<DecapsulationKey<MlKem768Params>> =
+        ml_dk_vec.as_slice().try_into().map_err(|_| {
             VaultError::InvalidFormat("invalid ML-KEM-768 decapsulation key length".into())
         })?;
-    let ml_dk = DecapsulationKey::<MlKem768Params>::from_bytes(&dk_encoded);
+    let ml_dk = DecapsulationKey::<MlKem768Params>::from_bytes(dk_encoded);
 
     let (recipient_x_bytes, _) = secret_key.public_key.decode_raw()?;
 
@@ -354,7 +371,7 @@ pub fn decrypt_with_secret_key(
     let ss_x = x_sk.diffie_hellman(&eph_x_pk);
 
     // 2. Post-Quantum ML-KEM-768 decapsulation (implicit rejection on wrong key)
-    let ss_ml = ml_dk
+    let mut ss_ml = ml_dk
         .decapsulate(&ml_ct)
         .map_err(|_| VaultError::AuthenticationFailed)?;
 
@@ -365,7 +382,9 @@ pub fn decrypt_with_secret_key(
         &eph_x_bytes,
         &recipient_x_bytes,
         ml_ct.as_slice(),
-    )?;
+    );
+    ss_ml.as_mut_slice().zeroize();
+    let aes_key = aes_key?;
 
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&*aes_key));
     let nonce = Nonce::from_slice(&nonce_bytes);

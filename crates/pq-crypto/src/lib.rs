@@ -17,6 +17,7 @@ pub mod hybrid;
 pub mod migrate;
 pub mod password;
 pub mod suite;
+pub mod wipe;
 
 use std::fs;
 use std::io::ErrorKind;
@@ -29,11 +30,15 @@ pub use format::{
     HybridHeaderParams, InspectReport, PayloadKind, VaultHeader, decode_armor, decode_auto,
     encode_armor, inspect_bytes,
 };
+pub use fsutil::{ensure_path_is_free, write_output_file};
 pub use hybrid::{
     HybridPublicKey, HybridSecretKey, decrypt_with_secret_key, encrypt_with_public_key,
     generate_hybrid_keypair, save_keypair,
 };
-pub use migrate::{MigrateReport, TargetCredential, UnlockCredential, migrate_bytes, migrate_file};
+pub use migrate::{
+    MigrateReport, TargetCredential, UnlockCredential, migrate_bytes, migrate_file,
+    migrate_file_with,
+};
 pub use password::{DecryptedVault, KdfProfile, decrypt_with_password, encrypt_with_password};
 pub use suite::{SuiteId, SuiteStatus};
 
@@ -70,9 +75,7 @@ pub fn encrypt_secret_text_hybrid_armor(
 pub fn decrypt_secret_text(input: &[u8], password: &[u8]) -> Result<Zeroizing<String>> {
     let raw = decode_auto(input)?;
     let vault = decrypt_with_password(&raw, password)?;
-    let text = String::from_utf8(vault.data.to_vec())
-        .map_err(|_| VaultError::InvalidFormat("decrypted secret is not valid UTF-8".into()))?;
-    Ok(Zeroizing::new(text))
+    secret_utf8(&vault.data)
 }
 
 /// Decrypts either ASCII-armored text or raw `.pqv` bytes containing a `SecretText` payload
@@ -83,12 +86,29 @@ pub fn decrypt_secret_text_hybrid(
 ) -> Result<Zeroizing<String>> {
     let raw = decode_auto(input)?;
     let vault = decrypt_with_secret_key(&raw, secret_key)?;
-    let text = String::from_utf8(vault.data.to_vec())
-        .map_err(|_| VaultError::InvalidFormat("decrypted secret is not valid UTF-8".into()))?;
-    Ok(Zeroizing::new(text))
+    secret_utf8(&vault.data)
 }
 
-fn read_input_path(input_path: &Path) -> Result<(String, PayloadKind, Zeroizing<Vec<u8>>)> {
+fn secret_utf8(data: &[u8]) -> Result<Zeroizing<String>> {
+    // Validate before copying, so a failure does not leave an unwiped copy behind.
+    let text = std::str::from_utf8(data)
+        .map_err(|_| VaultError::InvalidFormat("decrypted secret is not valid UTF-8".into()))?;
+    Ok(Zeroizing::new(text.to_owned()))
+}
+
+/// Controls how a file or directory is encrypted to disk. Both default to `false`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EncryptOptions {
+    /// Replace an existing output file.
+    pub overwrite: bool,
+    /// Pack what symbolic links inside a directory point to, instead of failing.
+    pub follow_symlinks: bool,
+}
+
+fn read_input_path(
+    input_path: &Path,
+    follow_symlinks: bool,
+) -> Result<(String, PayloadKind, Zeroizing<Vec<u8>>)> {
     let name = input_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -99,7 +119,7 @@ fn read_input_path(input_path: &Path) -> Result<(String, PayloadKind, Zeroizing<
         Ok((
             name,
             PayloadKind::Directory,
-            Zeroizing::new(archive::pack_directory(input_path)?),
+            archive::pack_directory_with(input_path, follow_symlinks)?,
         ))
     } else if input_path.is_file() {
         Ok((
@@ -179,9 +199,29 @@ pub fn encrypt_path_to_file(
     password: &[u8],
     profile: KdfProfile,
 ) -> Result<PayloadKind> {
-    let (name, kind, raw_payload) = read_input_path(input_path)?;
+    encrypt_path_to_file_with(
+        input_path,
+        output_path,
+        password,
+        profile,
+        EncryptOptions::default(),
+    )
+}
+
+/// Like [`encrypt_path_to_file`], with explicit [`EncryptOptions`].
+pub fn encrypt_path_to_file_with(
+    input_path: &Path,
+    output_path: &Path,
+    password: &[u8],
+    profile: KdfProfile,
+    options: EncryptOptions,
+) -> Result<PayloadKind> {
+    if !options.overwrite {
+        ensure_path_is_free(output_path)?;
+    }
+    let (name, kind, raw_payload) = read_input_path(input_path, options.follow_symlinks)?;
     let envelope = encrypt_with_password(&raw_payload, &name, kind, password, profile)?;
-    fs::write(output_path, envelope)?;
+    write_output_file(output_path, &envelope, options.overwrite)?;
     Ok(kind)
 }
 
@@ -191,9 +231,27 @@ pub fn encrypt_path_hybrid_to_file(
     output_path: &Path,
     recipient_pk: &HybridPublicKey,
 ) -> Result<PayloadKind> {
-    let (name, kind, raw_payload) = read_input_path(input_path)?;
+    encrypt_path_hybrid_to_file_with(
+        input_path,
+        output_path,
+        recipient_pk,
+        EncryptOptions::default(),
+    )
+}
+
+/// Like [`encrypt_path_hybrid_to_file`], with explicit [`EncryptOptions`].
+pub fn encrypt_path_hybrid_to_file_with(
+    input_path: &Path,
+    output_path: &Path,
+    recipient_pk: &HybridPublicKey,
+    options: EncryptOptions,
+) -> Result<PayloadKind> {
+    if !options.overwrite {
+        ensure_path_is_free(output_path)?;
+    }
+    let (name, kind, raw_payload) = read_input_path(input_path, options.follow_symlinks)?;
     let envelope = encrypt_with_public_key(&raw_payload, &name, kind, recipient_pk)?;
-    fs::write(output_path, envelope)?;
+    write_output_file(output_path, &envelope, options.overwrite)?;
     Ok(kind)
 }
 

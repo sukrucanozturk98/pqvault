@@ -11,10 +11,12 @@ No custom cryptographic algorithms are implemented. PQVault relies exclusively o
 - **Hybrid Post-Quantum Key Encapsulation:** `X25519` (`x25519-dalek`) + `ML-KEM-768` (`ml-kem`, NIST FIPS 203) combined via `HKDF-SHA-256` with full transcript binding. An attacker must break **both** classical X25519 and post-quantum ML-KEM-768 to recover the symmetric key.
 - **Password Key Derivation:** `Argon2id` (RFC 9106) — 64 MiB / 3 iterations (`Standard`) or 256 MiB / 4 iterations (`Paranoid`) with a fresh 128-bit OS CSPRNG salt per vault.
 - **Authenticated Encryption:** `AES-256-GCM` with a fresh 96-bit OS CSPRNG nonce per vault and full header binding via AAD.
-- **Memory & Key Hygiene:** Derived keys, passwords, and decrypted secrets are wrapped in `zeroize::Zeroizing` so sensitive buffers are wiped from RAM on drop. Saved `.pqkey` secret keys are written with `0600` permissions on Unix.
+- **Memory & Key Hygiene (best effort):** Passwords, secret keys, derived keys, Argon2id working memory, and decrypted data are wiped from RAM when no longer needed. This cannot cover everything: copies on the stack, inside the compression and JSON libraries, in swap, in the terminal, and in the browser used by `pqvault ui` are outside its control. Saved `.pqkey` secret keys are created with `0600` permissions on Unix.
+- **Bounded Key Derivation:** Vaults asking for more than 1 GiB, 10 iterations, or 4 lanes of Argon2id are rejected before any work is done.
+- **Local UI:** Requests whose `Host` or `Origin` is not `127.0.0.1` or `localhost` on the server's own port are refused (DNS rebinding), in addition to the per-session token.
 - **In-RAM Migration:** `pqvault migrate` re-encrypts vaults across suites purely in RAM without writing plaintext to disk.
-- **Archive Safety:** Directory extraction rejects path traversal (`..`, absolute paths, Windows prefixes) and symlinks/hardlinks.
-- **No Silent Overwrites:** Key generation never replaces a key file. Restoring a vault refuses existing paths and hidden top-level names unless `--force` / `--allow-hidden` is given, and never merges into an existing folder. Restored files are created with `0600` permissions on Unix.
+- **Archive Safety:** Directory extraction rejects path traversal (`..`, absolute paths, Windows prefixes) and symlinks/hardlinks. Folders containing symbolic links are not packed unless `--follow-symlinks` is given, because following a link can pull in files from elsewhere.
+- **No Silent Overwrites:** Key generation never replaces a key file. Restoring a vault refuses existing paths and hidden top-level names unless `--force` / `--allow-hidden` is given, and never merges into an existing folder. `encrypt`, `secret-encrypt`, and `migrate` also refuse existing output files without `--force`. Restored files are created with `0600` permissions on Unix.
 
 ---
 

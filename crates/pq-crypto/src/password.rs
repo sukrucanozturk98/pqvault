@@ -2,7 +2,7 @@ use aes_gcm::{
     Aes256Gcm, Key, KeyInit, Nonce,
     aead::{Aead, Payload},
 };
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -18,6 +18,12 @@ use crate::suite::SuiteId;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
+
+/// Upper bounds on Argon2id cost. A vault's cost settings are read before the password can
+/// be checked, so without limits a forged file could exhaust memory or run for days.
+pub const MAX_M_COST_KIB: u32 = 1024 * 1024; // 1 GiB
+pub const MAX_T_COST: u32 = 10;
+pub const MAX_P_COST: u32 = 4;
 
 /// Argon2id strength profile for password-based encryption.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,13 +70,23 @@ fn derive_key_argon2id(
     t_cost: u32,
     p_cost: u32,
 ) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+    if m_cost_kib > MAX_M_COST_KIB || t_cost > MAX_T_COST || p_cost > MAX_P_COST {
+        return Err(VaultError::KeyDerivation(format!(
+            "Argon2id cost is above the safety limit \
+             (memory {m_cost_kib}/{MAX_M_COST_KIB} KiB, iterations {t_cost}/{MAX_T_COST}, \
+             lanes {p_cost}/{MAX_P_COST})"
+        )));
+    }
+
     let params = Params::new(m_cost_kib, t_cost, p_cost, Some(KEY_LEN))
         .map_err(|e| VaultError::KeyDerivation(format!("invalid Argon2id params: {e}")))?;
 
+    // Allocated here, not by `argon2`, so the password-derived memory is wiped afterwards.
+    let mut memory = Zeroizing::new(vec![Block::default(); params.block_count()]);
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
     argon2
-        .hash_password_into(password, salt, &mut *key)
+        .hash_password_into_with_memory(password, salt, &mut *key, memory.as_mut_slice())
         .map_err(|e| VaultError::KeyDerivation(format!("Argon2id derivation failed: {e}")))?;
     Ok(key)
 }

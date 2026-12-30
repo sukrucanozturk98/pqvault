@@ -53,7 +53,7 @@ pub fn run_chat() -> Result<(), Box<dyn std::error::Error>> {
         let lower = input.to_lowercase();
 
         if matches!(lower.as_str(), "cikis" | "çıkış" | "exit" | "quit" | "q") {
-            println!("Gule gule! Tum hassas bellek alanlari temizlendi.");
+            println!("Gule gule!");
             break;
         }
 
@@ -355,7 +355,7 @@ fn handle_chat_secret_decrypt() -> Result<(), Box<dyn std::error::Error>> {
 
     let pass = prompt_password("Parola: ")?;
     let decrypted = decrypt_secret_text(armor_buf.as_bytes(), pass.as_bytes())?;
-    println!("\n[Cozulen Gizli Metin] (diske yazilmadi, cikista RAM'den silinecek):");
+    println!("\n[Cozulen Gizli Metin] (diske yazilmadi):");
     println!("{}", *decrypted);
     println!();
     Ok(())
