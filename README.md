@@ -3,7 +3,7 @@
 [![CI](https://github.com/sukrucanozturk98/pqvault/actions/workflows/ci.yml/badge.svg)](https://github.com/sukrucanozturk98/pqvault/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Encrypt files and folders on your own computer, with a password or a post-quantum key pair. Use it from the command line or from a local web page in English or Turkish. Written in Rust.
+**Lock your files before you put them in the cloud.** PQVault encrypts files and folders on your own computer, with a password or a post-quantum key pair. You can then store the locked copy on Google Drive, iCloud, Dropbox, or a USB stick: whoever gets hold of it cannot read what is inside without your password or key. Use it from the command line or from a local web page in English or Turkish. Written in Rust.
 
 [Türkçe özet](#türkçe)
 
@@ -71,6 +71,24 @@ pqvault encrypt report.pdf
 pqvault decrypt report.pdf.pqv -o restored
 ```
 
+### Before uploading to the cloud
+
+```bash
+pqvault keygen -o mykey
+pqvault encrypt Documents --recipient mykey.pqpub -o backup-01.pqv
+```
+
+Upload `backup-01.pqv` with your cloud service's own app or website. PQVault does not upload anything itself. To open it later, download it and run:
+
+```bash
+pqvault decrypt backup-01.pqv --identity mykey.pqkey -o restored
+```
+
+- **Never upload `mykey.pqkey`.** Anyone who has both files can open the vault. Keep a copy of the key somewhere else, such as a USB stick.
+- **Choose a neutral file name** with `-o`. Otherwise the vault is named after the original, such as `Documents.pqv`, and the cloud service can see that.
+- **Try opening the vault before you delete any original.**
+- A vault does not update itself. After changing a file, encrypt and upload it again. Copies you uploaded earlier without encryption stay readable until you delete them.
+
 ### With a key pair
 
 ```bash
@@ -121,7 +139,7 @@ PQVault may suit you if you want a graphical page or built-in folder support, or
 
 ## What it does not protect
 
-- **Some details stay visible.** Names and contents are encrypted. Anyone holding a vault can still see its size, whether it holds a file, a folder, or a secret text, its password-hashing settings, and the fingerprint of the key it was made for.
+- **Some details stay visible.** Contents and original names are encrypted, but the vault's own file name is not, and by default it repeats the original name. Anyone holding a vault can also see its size, whether it holds a file, a folder, or a secret text, its password-hashing settings, and the fingerprint of the key it was made for.
 - **The sender is not verified.** Anyone with your public key can create a vault for you. Treat what you decrypt like any other file you were sent.
 - **An infected computer sees everything** while you type a password or open a file.
 - **Weak passwords can still be guessed.** Use several random words.
@@ -155,7 +173,7 @@ Planned: password-protected key files, and signatures (Ed25519 + ML-DSA-65).
 
 ## Türkçe
 
-PQVault, dosya ve klasörlerini kendi bilgisayarında parolayla veya kuantum sonrası anahtar çiftiyle şifreler. Komut satırından ya da Türkçe yerel web sayfasından kullanılır.
+**Dosyalarını buluta koymadan önce kilitle.** PQVault, dosya ve klasörlerini kendi bilgisayarında parolayla veya kuantum sonrası anahtar çiftiyle şifreler. Kilitli kopyayı Google Drive, iCloud, Dropbox veya USB bellekte saklayabilirsin: ele geçiren biri, parolan veya anahtarın olmadan içindekileri okuyamaz. Yüklemeyi PQVault değil, sen yaparsın. Komut satırından ya da Türkçe yerel web sayfasından kullanılır.
 
 ![Yerel web sayfasında bir PDF'i yeni bir kuantum sonrası anahtarla şifreleme, anahtarı kaydetme ve dosyayı yeniden açma](docs/demo-tr.gif)
 
@@ -174,7 +192,7 @@ tar -xzf pqvault-macos-arm64.tar.gz
 ./pqvault-macos-arm64/pqvault ui
 ```
 
-Ardından <http://127.0.0.1:7878> adresini aç. Diğer bilgisayarlar için dosyalar [yukarıdaki tabloda](#install).
+Ardından <http://127.0.0.1:7878> adresini aç ve Türkçe için sağ üstteki **TR**'ye bas. Diğer bilgisayarlar için dosyalar [yukarıdaki tabloda](#install).
 
 İstersen Rust 1.88 veya üstüyle kendin derle:
 
@@ -182,13 +200,13 @@ Ardından <http://127.0.0.1:7878> adresini aç. Diğer bilgisayarlar için dosya
 cargo install --locked --git https://github.com/sukrucanozturk98/pqvault pq-cli
 ```
 
-Sonra arayüzü başlat:
+Sonra arayüzü başlat. Sayfa İngilizce açılır, Türkçe için sağ üstteki **TR**'ye bas:
 
 ```bash
 pqvault ui
 ```
 
-`.pqkey` dosyanı kimseyle paylaşma ve yedekle: o olmadan dosyaların açılamaz.
+`.pqkey` dosyanı kimseyle paylaşma, buluta yükleme ve başka bir yerde yedekle: o olmadan dosyaların açılamaz. Kilitli dosyanın adı buluta açık görünür, bu yüzden yüklemeden önce `yedek-01.pqv` gibi nötr bir ad ver. Asıl dosyayı silmeden önce kilitli kopyanın açıldığını dene.
 
 ## License
 

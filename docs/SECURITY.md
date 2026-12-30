@@ -25,7 +25,7 @@ PQVault does not implement its own cryptographic algorithms. It uses the RustCry
 
 ## What PQVault Protects Against
 
-1. **Data-at-rest theft & cloud breaches:** Stolen `.pqv` files (from cloud storage, USB drives, or compromised disks while locked) reveal neither plaintext nor original filenames. They do reveal their size, whether they hold a file, a folder, or a secret text, the Argon2id settings, and the recipient's key fingerprint.
+1. **Data-at-rest theft & cloud breaches:** Stolen `.pqv` files (from cloud storage, USB drives, or compromised disks while locked) reveal neither plaintext nor the original filename stored inside. The vault's own file name is visible, and by default it is the original name plus `.pqv`; choose another with `-o`. They do reveal their size, whether they hold a file, a folder, or a secret text, the Argon2id settings, and the recipient's key fingerprint.
 2. **"Harvest Now, Decrypt Later" (Quantum threats):** Hybrid `X25519 + ML-KEM-768` protects public-key vaults against both classical and quantum adversaries; 256-bit `AES-256-GCM` maintains ~128-bit post-quantum security against Grover's algorithm.
 3. **Algorithm deprecation:** Versioned `.pqv` headers and `pqvault migrate` allow moving to new algorithms. Migrating does not protect old copies that someone has already taken.
 4. **Silent tampering:** Any single-bit modification to either the header or ciphertext causes immediate authentication failure.
