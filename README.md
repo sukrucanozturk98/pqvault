@@ -3,87 +3,156 @@
 [![CI](https://github.com/sukrucanozturk98/pqvault/actions/workflows/ci.yml/badge.svg)](https://github.com/sukrucanozturk98/pqvault/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **Crypto-agile, zero-network, hybrid Post-Quantum vault** for files, project folders, and cold-wallet secrets — written in Rust.
+Encrypt files and folders on your own computer, with a password or a post-quantum key pair. Use it from the command line or from a local web page in English or Turkish. Written in Rust.
 
-PQVault is designed to protect sensitive data against long-term **"Harvest Now, Decrypt Later"** threats while remaining 100% offline, open-format, and upgradable if cryptographic algorithms ever weaken.
+[Türkçe özet](#türkçe)
 
----
+> [!WARNING]
+> **Experimental. Not independently audited.** The file format may still change. Do not make PQVault the only protection, or the only copy, of anything you cannot afford to lose. That includes wallet seed phrases. If you need a mature tool today, use [age](https://github.com/FiloSottile/age).
 
-## Features (v0.4)
+**PQVault is an experiment, and it needs your feedback.** Try it on files you have copies of, then [open an issue](https://github.com/sukrucanozturk98/pqvault/issues/new) and tell us what broke, what confused you, or what is missing. Reviews of the cryptography and the file format are especially useful. For security problems, please use a [private report](https://github.com/sukrucanozturk98/pqvault/security/advisories/new) instead.
 
-- **100% Offline Guided Conversational UI (`pqvault ui`):** Single-screen Swiss Archival Minimalism interface with guided step cards (drag-and-drop file encryption/decryption, cold-wallet ASCII Armor, auto Hybrid PQC keygen/migrate, PQGuard live defense) and an opt-in local Ollama (`127.0.0.1:11434`) bridge (`pqvault ui --ollama`, off by default) that only receives chat messages the built-in router does not understand — bound strictly to `127.0.0.1` with ephemeral per-session CSRF token and strict CSP.
-- **Hybrid Post-Quantum Public-Key Encryption:** `X25519` + `ML-KEM-768` *(NIST FIPS 203)* + `HKDF-SHA-256` + `AES-256-GCM` with short out-of-band key fingerprints (`XXXX-XXXX-XXXX`).
-- **Quantum-Resistant Password Suite:** `Argon2id` (64 MiB Standard / 256 MiB Paranoid) + `AES-256-GCM`.
-- **Crypto-Agile In-RAM Migration (`migrate`):** Upgrade existing vaults between suites or keys purely in RAM — plaintext never touches disk.
-- **Offline Defense Layer (`pq-guard`):** Pre-flight host check (`.pqkey` permissions, runtime injection env vars, active screen/remote tools) and offline `.eml` phishing/spoofing analyzer.
-- **Encrypt Anything:** Single files (photos, PDFs, backups), entire project directories (recursively archived with path-traversal protection), and cold-wallet seed phrases.
-- **Zero Metadata Leakage:** Original filenames and directory names are encrypted *inside* the ciphertext, never stored in plaintext headers.
-- **Cold-Wallet ASCII Armor:** Printable `-----BEGIN PQVAULT ENCRYPTED DATA-----` output and diskless decryption with automatic RAM wiping (`zeroize`).
+## What it does
 
----
+- **Password mode:** Argon2id and AES-256-GCM.
+- **Key pair mode:** X25519 combined with ML-KEM-768 (FIPS 203), so an attacker has to break both. The file itself is encrypted with AES-256-GCM.
+- **Folders:** packed and encrypted as one file.
+- **Short secrets:** encrypted to plain text you can print or paste.
+- **Migration:** move a vault to a new password or key without writing the decrypted data to disk.
+- **Local web page:** drag and drop in the browser, served only on `127.0.0.1`.
 
-## Quick Start
+## Install
+
+There are no prebuilt downloads yet. With Rust 1.88 or newer:
 
 ```bash
-# Run all automated security, hybrid ML-KEM-768, bit-flip, and migration tests
+cargo install --locked --git https://github.com/sukrucanozturk98/pqvault pq-cli
+```
+
+This installs a program called `pqvault`. It is developed on macOS, and CI runs the tests on Linux. Windows is untested.
+
+## Use
+
+### In the browser
+
+```bash
+pqvault ui
+```
+
+Then open <http://127.0.0.1:7878>.
+
+### With a password
+
+```bash
+pqvault encrypt report.pdf
+pqvault decrypt report.pdf.pqv -o restored
+```
+
+### With a key pair
+
+```bash
+pqvault keygen -o alice
+pqvault encrypt report.pdf --recipient alice.pqpub
+pqvault decrypt report.pdf.pqv --identity alice.pqkey -o restored
+```
+
+Share `alice.pqpub`. Keep `alice.pqkey` private and backed up: it is stored unencrypted, and without it the files cannot be opened. Before you use someone else's public key, compare its fingerprint with them over another channel, such as a phone call.
+
+### Other commands
+
+| Command | What it does |
+|---|---|
+| `pqvault inspect FILE` | Shows how a vault is encrypted, without opening it |
+| `pqvault migrate OLD -o NEW --to-recipient alice.pqpub` | Re-encrypts a vault to a key pair |
+| `pqvault secret-encrypt` | Encrypts a short text to printable output |
+| `pqvault secret-decrypt FILE` | Decrypts it again |
+| `pqvault chat` | Simple guided mode in the terminal |
+
+PQVault stops rather than guess when something could go wrong:
+
+| Option | Allows |
+|---|---|
+| `--force` | Replacing an existing file |
+| `--allow-hidden` | Restoring a name that starts with a dot, such as `.env` |
+| `--allow-large` | Restoring a folder over 4 GiB or 500,000 entries |
+| `--follow-symlinks` | Packing what symbolic links point to (common in `node_modules`) |
+
+## Should I use this or age?
+
+For most people, [age](https://github.com/FiloSottile/age) is the better choice. It is mature, widely used, and has several compatible implementations. Its key pairs are also post-quantum by default since v1.4.0.
+
+| | PQVault | age 1.4 |
+|---|---|---|
+| Maturity | New and experimental | Established |
+| Post-quantum key pairs | X25519 + ML-KEM-768 | X25519 + ML-KEM-768 |
+| Password hashing | Argon2id | scrypt |
+| File encryption | AES-256-GCM | ChaCha20-Poly1305 |
+| Large files | Loaded fully into memory | Streamed |
+| Folders | Built in | Combine with `tar` |
+| Graphical interface | Local web page, English and Turkish | None built in |
+| Password-protected key files | No | Yes |
+| Hardware keys and plugins | No | Yes |
+| Proves who sent a file | No | No |
+
+PQVault may suit you if you want a graphical page or built-in folder support, or if you want to read a small codebase that shows how hybrid post-quantum encryption fits together.
+
+## What it does not protect
+
+- **Some details stay visible.** Names and contents are encrypted. Anyone holding a vault can still see its size, whether it holds a file, a folder, or a secret text, its password-hashing settings, and the fingerprint of the key it was made for.
+- **The sender is not verified.** Anyone with your public key can create a vault for you. Treat what you decrypt like any other file you were sent.
+- **An infected computer sees everything** while you type a password or open a file.
+- **Weak passwords can still be guessed.** Use several random words.
+- **Memory wiping is best effort.** Copies can remain in swap, the terminal, or the browser.
+
+PQVault itself makes no internet connections. `pqvault ui --ollama` is optional and off by default. It sends chat messages that the built-in assistant does not understand to an Ollama model on your computer.
+
+The [threat model](docs/SECURITY.md) has the details, and the [format specification](docs/SPEC.md) describes the files byte by byte.
+
+## Experimental: `pqvault guard`
+
+`guard check` looks for screen-sharing tools and risky settings. `guard scan-email FILE.eml` looks for common signs of phishing. Both are simple pattern checks and are easy to evade. For example, the email scan currently misses links in HTML and anything Base64-encoded. **A clean result does not mean you are safe.**
+
+## Development
+
+```bash
 cargo test --workspace
-
-# Generate a Hybrid Post-Quantum keypair (X25519 + ML-KEM-768)
-cargo run -- keygen -o alice
-
-# Encrypt a file or project folder with Hybrid PQC (or omit --recipient for password mode)
-cargo run -- encrypt ./secret.pdf --recipient alice.pqpub
-cargo run -- encrypt ./my_project --paranoid
-
-# Inspect a .pqv file without needing the password or key
-cargo run -- inspect ./secret.pdf.pqv
-
-# Decrypt back to original file/folder
-cargo run -- decrypt ./secret.pdf.pqv --identity alice.pqkey -o ./restored
-
-# Existing files are never replaced without --force; names like `.env` need --allow-hidden
-
-# Crypto-agile upgrade: migrate a password vault -> Hybrid PQC purely in RAM
-cargo run -- migrate ./old.pqv -o ./upgraded.pqv --to-recipient alice.pqpub
-
-# Pre-flight host security check & offline phishing `.eml` scan
-cargo run -- guard check --key alice.pqkey
-cargo run -- guard scan-email ./suspicious.eml
-
-# Launch the 100% offline drag-and-drop & chat UI on http://127.0.0.1:7878
-cargo run -- ui
-
-# Or launch the terminal TR/EN assistant
-cargo run -- chat
+node --test crates/pq-cli/tests/ui_keys.test.mjs
 ```
 
----
+| Path | Contents |
+|---|---|
+| `crates/pq-crypto` | Encryption, file format, keys, folder packing |
+| `crates/pq-cli` | Command line and local web page |
+| `crates/pq-guard` | Experimental host and email checks |
+| `docs` | Threat model and format specification |
 
-## Workspace Architecture
+The cryptography comes from the RustCrypto and dalek libraries. Of those, `ml-kem` states that it has never been independently audited. How PQVault combines them has not been audited either, so review is welcome. Please [report security problems privately](https://github.com/sukrucanozturk98/pqvault/security/advisories/new), not in a public issue.
 
-```text
-pqvault/
-├── crates/
-│   ├── pq-crypto/    # Core library: .pqv format, X25519 + ML-KEM-768, Argon2id + AES-256-GCM, migrate
-│   ├── pq-guard/     # Offline host pre-flight checker & .eml phishing/spoofing analyzer
-│   └── pq-cli/       # CLI commands + offline TR/EN chat assistant
-└── docs/
-    ├── SPEC.md       # Open .pqv v1 binary & ASCII Armor specification
-    └── SECURITY.md   # Honest threat model & limitations
+Planned: prebuilt downloads, password-protected key files, and signatures (Ed25519 + ML-DSA-65).
+
+## Türkçe
+
+PQVault, dosya ve klasörlerini kendi bilgisayarında parolayla veya kuantum sonrası anahtar çiftiyle şifreler. Komut satırından ya da Türkçe yerel web sayfasından kullanılır.
+
+> [!WARNING]
+> **Deneyseldir, bağımsız denetimden geçmemiştir.** Kaybetmeyi göze alamayacağın verilerin, özellikle cüzdan kurtarma kelimelerinin, tek koruması veya tek kopyası olarak kullanma.
+
+**Geri bildirimine ihtiyacımız var.** Kopyası olan dosyalarla dene; bozulan, kafa karıştıran veya eksik bulduğun her şeyi [issue açarak](https://github.com/sukrucanozturk98/pqvault/issues/new) yaz. Türkçe yazabilirsin. Güvenlik açıklarını ise [özel olarak bildir](https://github.com/sukrucanozturk98/pqvault/security/advisories/new).
+
+Rust 1.88 veya üstüyle kur:
+
+```bash
+cargo install --locked --git https://github.com/sukrucanozturk98/pqvault pq-cli
 ```
 
----
+Arayüzü başlat ve <http://127.0.0.1:7878> adresini aç:
 
-## Roadmap
+```bash
+pqvault ui
+```
 
-- **v0.1 (Done):** Cargo Workspace, `.pqv` crypto-agile envelope, `Argon2id + AES-256-GCM`, file/folder/cold-wallet armor, `inspect`, offline `chat`.
-- **v0.2 (Done):** Hybrid Post-Quantum public-key suite (`X25519 + ML-KEM-768`, NIST FIPS 203), key fingerprints (`XXXX-XXXX-XXXX`), and one-command in-RAM `migrate`.
-- **v0.3 (Done):** `pq-guard` — offline pre-flight host & key hygiene check + `.eml` phishing/spoofing analyzer.
-- **v0.4 (Current):** Embedded 100% offline `127.0.0.1` drag-and-drop + chat UI (`pqvault ui`) powered by the exact same single Rust binary.
-- **v0.5 (Planned):** `Ed25519 + ML-DSA-65` (NIST FIPS 204) hybrid digital signatures & Shamir Secret Sharing (M-of-N cold-wallet splits).
-
----
+`.pqkey` dosyanı kimseyle paylaşma ve yedekle: o olmadan dosyaların açılamaz.
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+[MIT](LICENSE)
