@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
+- Downloads for macOS and Linux, so installing Rust is no longer required.
 - The web page no longer shows Turkish text when set to English.
 - In English, the "Scan My Computer" card and requests such as "generate key" now work instead of
   showing the help message.

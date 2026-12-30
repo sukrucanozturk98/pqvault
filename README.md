@@ -27,13 +27,32 @@ Encrypt files and folders on your own computer, with a password or a post-quantu
 
 ## Install
 
-There are no prebuilt downloads yet. With Rust 1.88 or newer:
+| Computer | Download |
+|---|---|
+| Mac with Apple silicon (M1 or later) | [pqvault-macos-arm64.tar.gz](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-macos-arm64.tar.gz) |
+| Mac with an Intel processor | [pqvault-macos-x86_64.tar.gz](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-macos-x86_64.tar.gz) |
+| Linux, Intel or AMD | [pqvault-linux-x86_64.tar.gz](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-linux-x86_64.tar.gz) |
+| Linux, ARM | [pqvault-linux-arm64.tar.gz](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-linux-arm64.tar.gz) |
+
+For example, on a Mac with Apple silicon:
+
+```bash
+curl -LO https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-macos-arm64.tar.gz
+tar -xzf pqvault-macos-arm64.tar.gz
+./pqvault-macos-arm64/pqvault ui
+```
+
+The Mac files are not signed with an Apple developer certificate, so macOS may block one you download in a browser. Downloading it with `curl`, as above, avoids this. To check a download for damage, compare it with [SHA256SUMS](https://github.com/sukrucanozturk98/pqvault/releases/latest/download/SHA256SUMS).
+
+The commands below assume `pqvault` is in a folder on your `PATH`, such as `/usr/local/bin`.
+
+Or build it yourself with Rust 1.88 or newer:
 
 ```bash
 cargo install --locked --git https://github.com/sukrucanozturk98/pqvault pq-cli
 ```
 
-This installs a program called `pqvault`. It is developed on macOS, and CI runs the tests on Linux. Windows is untested.
+This installs a program called `pqvault`. The tests run on macOS and Linux. Windows is untested.
 
 ## Use
 
@@ -132,7 +151,7 @@ node --test crates/pq-cli/tests/ui_keys.test.mjs
 
 The cryptography comes from the RustCrypto and dalek libraries. Of those, `ml-kem` states that it has never been independently audited. How PQVault combines them has not been audited either, so review is welcome. Please [report security problems privately](https://github.com/sukrucanozturk98/pqvault/security/advisories/new), not in a public issue.
 
-Planned: prebuilt downloads, password-protected key files, and signatures (Ed25519 + ML-DSA-65).
+Planned: password-protected key files, and signatures (Ed25519 + ML-DSA-65).
 
 ## Türkçe
 
@@ -147,13 +166,23 @@ PQVault, dosya ve klasörlerini kendi bilgisayarında parolayla veya kuantum son
 
 **v0.4 veya öncesini kullanma:** bilinen güvenlik sorunları var. Neyin düzeldiğini [değişiklik günlüğünde](CHANGELOG.md) (İngilizce) görebilirsin. Eski anahtarların ve kasaların açılmaya devam eder.
 
-Rust 1.88 veya üstüyle kur:
+Rust kurman gerekmez. Apple işlemcili (M1 ve sonrası) bir Mac'te:
+
+```bash
+curl -LO https://github.com/sukrucanozturk98/pqvault/releases/latest/download/pqvault-macos-arm64.tar.gz
+tar -xzf pqvault-macos-arm64.tar.gz
+./pqvault-macos-arm64/pqvault ui
+```
+
+Ardından <http://127.0.0.1:7878> adresini aç. Diğer bilgisayarlar için dosyalar [yukarıdaki tabloda](#install).
+
+İstersen Rust 1.88 veya üstüyle kendin derle:
 
 ```bash
 cargo install --locked --git https://github.com/sukrucanozturk98/pqvault pq-cli
 ```
 
-Arayüzü başlat ve <http://127.0.0.1:7878> adresini aç:
+Sonra arayüzü başlat:
 
 ```bash
 pqvault ui
