@@ -3,6 +3,8 @@ name = "pq-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
 description = "PQVault CLI and offline assistant for files, folders, and cold-wallet secrets"
 
 [[bin]]

@@ -12,6 +12,8 @@ Encrypt files and folders on your own computer, with a password or a post-quantu
 
 **PQVault is an experiment, and it needs your feedback.** Try it on files you have copies of, then [open an issue](https://github.com/sukrucanozturk98/pqvault/issues/new) and tell us what broke, what confused you, or what is missing. Reviews of the cryptography and the file format are especially useful. For security problems, please use a [private report](https://github.com/sukrucanozturk98/pqvault/security/advisories/new) instead.
 
+**Upgrading from v0.4 or earlier?** Those versions have known security problems and should not be used. The [changelog](CHANGELOG.md) lists what was wrong, how it was fixed, and what to check. Your existing keys and vaults still open.
+
 ## What it does
 
 - **Password mode:** Argon2id and AES-256-GCM.
@@ -138,6 +140,8 @@ PQVault, dosya ve klasörlerini kendi bilgisayarında parolayla veya kuantum son
 > **Deneyseldir, bağımsız denetimden geçmemiştir.** Kaybetmeyi göze alamayacağın verilerin, özellikle cüzdan kurtarma kelimelerinin, tek koruması veya tek kopyası olarak kullanma.
 
 **Geri bildirimine ihtiyacımız var.** Kopyası olan dosyalarla dene; bozulan, kafa karıştıran veya eksik bulduğun her şeyi [issue açarak](https://github.com/sukrucanozturk98/pqvault/issues/new) yaz. Türkçe yazabilirsin. Güvenlik açıklarını ise [özel olarak bildir](https://github.com/sukrucanozturk98/pqvault/security/advisories/new).
+
+**v0.4 veya öncesini kullanma:** bilinen güvenlik sorunları var. Neyin düzeldiğini [değişiklik günlüğünde](CHANGELOG.md) (İngilizce) görebilirsin. Eski anahtarların ve kasaların açılmaya devam eder.
 
 Rust 1.88 veya üstüyle kur:
 

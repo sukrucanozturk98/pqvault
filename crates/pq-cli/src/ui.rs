@@ -36,7 +36,10 @@ pub fn run_ui_server(port: u16, ollama: bool) -> Result<(), Box<dyn std::error::
     let session_token = Arc::new(hex::encode(token_bytes));
 
     println!("================================================================");
-    println!("  PQVault Local UI v0.4 (100% Offline — 127.0.0.1 only)");
+    println!(
+        "  PQVault Local UI v{} (100% Offline — 127.0.0.1 only)",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("================================================================");
     println!("  URL   : http://{addr}");
     println!("  Scope : Loopback only (zero external requests, session-token protected)");
@@ -144,7 +147,11 @@ fn handle_connection(
         return write_json(
             &mut stream,
             200,
-            r#"{"status":"ok","version":"0.4.0","offline":true}"#,
+            concat!(
+                r#"{"status":"ok","version":""#,
+                env!("CARGO_PKG_VERSION"),
+                r#"","offline":true}"#
+            ),
         );
     }
 
